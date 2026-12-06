@@ -240,10 +240,18 @@ function NS.CacheNames(pass)
   local API = _G.MidasAPI
   if caching or not (API and API.IsReady and API.IsReady()) then return end
   local ids = {}
-  for id in pairs(NS.CATALOG) do ids[#ids + 1] = id end
+  local seen = {}
+  local function want(id) if id and not seen[id] and not NS.db.items[id] then seen[id] = true; ids[#ids + 1] = id end end
+  for id in pairs(NS.CATALOG) do want(id) end
+  -- crafted items and reagents too, so the desktop terminal can name WoW Forever items Blizzard's API lacks
+  if NS.CRAFT and NS.CRAFT.rec then
+    for _, r in ipairs(NS.CRAFT.rec) do
+      want(r[1]); for _, g in ipairs(r[8] or {}) do want(g[1]) end
+    end
+  end
   for _, k in ipairs(API.GetItemKeys()) do
     local id = tonumber(k)
-    if id and not NS.db.items[id] then ids[#ids + 1] = id end
+    want(id)
   end
   caching = true
   local i, missing = 1, 0

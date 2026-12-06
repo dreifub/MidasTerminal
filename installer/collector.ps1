@@ -1,4 +1,4 @@
-# Midas Terminal - hourly auction house collector (official Blizzard Game Data API, WoW Forever)
+﻿# Midas Terminal - hourly auction house collector (official Blizzard Game Data API, WoW Forever)
 #   collector.ps1 -Setup   ask for your Battle.net API client id/secret and save them (secret encrypted for your Windows user)
 #   collector.ps1 -Test    run once and print a summary
 #   collector.ps1          run once quietly (what the hourly scheduled task does)
@@ -406,15 +406,31 @@ if ($loaded -is [System.Collections.IDictionary]) {
   }
 }
 $QI = @{ POOR = 0; COMMON = 1; UNCOMMON = 2; RARE = 3; EPIC = 4; LEGENDARY = 5; ARTIFACT = 6; HEIRLOOM = 7 }
-$fetched = 0; $failed = 0
-foreach ($id in @($low.Keys)) {
-  if ($id -lt 25000) { continue }
+# Which IDs to look up: everything on the AH or used in crafting that the bundled item list
+# (items.js) doesn't name. name_targets.txt line 1 = bundled ID ranges, line 2 = crafting IDs.
+$bundled = New-Object 'System.Collections.Generic.HashSet[long]'
+$want = New-Object 'System.Collections.Generic.List[long]'
+$tf = Join-Path $appDir 'name_targets.txt'
+if (Test-Path $tf) {
+  $tl = @(Get-Content $tf)
+  foreach ($r in ([string]$tl[0]).Split(',')) {
+    if (-not $r) { continue }
+    $ab = $r.Split('-'); $a = [long]$ab[0]; $b = if ($ab.Count -gt 1) { [long]$ab[1] } else { $a }
+    for ($x = $a; $x -le $b; $x++) { [void]$bundled.Add($x) }
+  }
+  foreach ($id in @($low.Keys)) { if (-not $bundled.Contains([long]$id)) { $want.Add([long]$id) } }
+  if ($tl.Count -gt 1) { foreach ($x in ([string]$tl[1]).Split(',')) { if ($x) { $want.Add([long]$x) } } }
+} else {
+  foreach ($id in @($low.Keys)) { if ($id -ge 25000) { $want.Add([long]$id) } }
+}
+$fetched = 0; $failed = 0; $pending = 0
+foreach ($id in $want) {
   $k = [string]$id
   if ($names.ContainsKey($k)) {
     $e = $names[$k]
     if ($null -ne $e[0] -or ($now - [long]$e[1]) -lt 3 * 86400) { continue }   # known, or a recent miss
   }
-  if ($fetched + $failed -ge 400) { break }
+  if ($fetched + $failed -ge 1000) { $pending++; continue }   # the rest next run
   try {
     $it = Get-Api "/data/wow/item/$id" $token 'static'
     $q = 1; if ($it['quality'] -and $QI.ContainsKey([string]$it['quality']['type'])) { $q = $QI[[string]$it['quality']['type']] }
@@ -444,7 +460,7 @@ foreach ($kv in $names.GetEnumerator()) {
 if ($fetched -or $failed -or $dropped) { Save-Text (Join-Path $dataDir 'names.json') $all.ToString() }
 Save-Text (Join-Path $appDir 'item_names.js') ('window.MIDAS_NAMES = ' + $good.ToString() + ';')
 
-Log ("names: {0} looked up, {1} not in the API" -f $fetched, $failed)
+Log ("names: {0} looked up, {1} not in the API, {2} left for the next run" -f $fetched, $failed, $pending)
 if ($dropped) { $m = "Skipped $dropped damaged entries in the saved history (repaired)"; Log $m; Write-MTError 'collector' $m }
 if ($partial) {
   $state.lastCheck = $now; Save-State      # snapshot not marked done: the next 5-minute run pulls it again

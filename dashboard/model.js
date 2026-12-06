@@ -422,7 +422,8 @@ MT.enchants = function enchants(S, metrics, vendorDb, names, enchNames) {
   Object.entries(C.teach).forEach(([item, spell]) => { const n = names[item]; if (n && /^Formula: /.test(n)) bySpell[spell] = n.replace(/^Formula: /, ''); });
   return C.ench.map(([spell, skill, yellow, grey, reag]) => {
     const mc = K.matsCost(reag);
-    return { spell, name: (enchNames && enchNames[spell]) || bySpell[spell] || ('Enchant #' + spell), named: !!((enchNames && enchNames[spell]) || bySpell[spell]), yellow, cost: mc.ok ? mc.total : null, parts: mc.parts, known: (S.crafters || []).filter(c => c.ench[spell]).map(c => c.name) };
+    const nm = (enchNames && enchNames[spell]) || (window.MIDAS_SPELLS || {})[spell] || bySpell[spell];
+    return { spell, name: nm || ('WoW Forever enchant (skill ' + yellow + ')'), named: !!nm, yellow, cost: mc.ok ? mc.total : null, parts: mc.parts, known: (S.crafters || []).filter(c => c.ench[spell]).map(c => c.name) };
   });
 };
 // disenchant finder: gear on the AH whose expected disenchant value beats its price

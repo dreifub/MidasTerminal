@@ -3,6 +3,14 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v1.2.2 - 2026-12-06
+
+### Fixed - missing names
+- **Enchant names.** The Enchant costs list showed `Enchant #7418`-style IDs for every enchant. The old lookup used Formula items, which only cover recipes that make items, and most enchants are trainer-taught anyway. The terminal now ships the names of all **132 classic enchants** (e.g. *Enchant Bracer - Minor Health*).
+- **WoW Forever-only enchants (51).** Blizzard's API has no spell lookup for Classic-era games, so these names come from the game itself: MidasFarm reads them when you log in, and the terminal picks them up after you log out or `/reload`. Until then they're labelled *WoW Forever enchant (skill N)* instead of a bare number.
+- **Item names.** The collector only looked up item IDs 25000 and higher on the AH, so older items the bundled list doesn't have, and crafting reagents that weren't listed, stayed as `Item 12345`. It now looks up **every item the bundled list doesn't name**: everything on the AH plus every crafted item, reagent and recipe (up to 1000 per run, so everything is filled in within a few hourly runs). Items Blizzard doesn't know are retried after 3 days.
+- **MidasFarm** now also caches names for crafted items and reagents from the game client, which covers WoW Forever items Blizzard's API is missing.
+
 ## v1.2.1 - 2026-12-06
 
 ### Fixed
