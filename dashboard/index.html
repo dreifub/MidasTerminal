@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Midas Terminal</title>
+<link rel="icon" type="image/png" sizes="32x32" href="favicon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <style>
 /* Trading-terminal look: near-black panels, dense tabular numbers, green/red ticks, gold accent */
 :root{--bg:#07090d;--p:#0e1218;--p2:#141a23;--p3:#1a2230;--ln:#1f2733;--grid:#18202b;--tx:#e4e8ef;--mut:#7c8798;--dim:#566173;--up:#1fc77e;--dn:#ff4d5e;--upa:rgba(31,199,126,.22);--dna:rgba(255,77,94,.22);--gold:#f0b840;--info:#45a6ff;--warn:#f5c542;--ma1:#45a6ff;--ma2:#c17cff;--cmp:#ff9f43}
@@ -104,7 +107,7 @@ body.drag::after{content:"Drop Midas.lua / MidasFarm.lua";position:fixed;inset:1
 </head>
 <body>
 <div id="top">
-  <div class="logo">MIDAS <b>TERMINAL</b></div>
+  <div class="logo"><img src="icon-192.png" alt="" width="24" height="24" style="vertical-align:-6px;margin-right:6px">MIDAS <b>TERMINAL</b></div>
   <nav id="nav"><button class="tab" data-view="markets">Markets</button><button class="tab" data-view="trade">Trade</button></nav>
   <select id="scope" title="Market"></select>
   <div id="sw"><input id="q" placeholder="Symbol or item name   ( / )" autocomplete="off" spellcheck="false"><div id="qres"></div></div>

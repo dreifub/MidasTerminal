@@ -3,6 +3,12 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v1.0.5 - 2026-12-05
+
+### Changed
+- **New icon:** the gold king-on-a-bull coin. It's used for the desktop and Start-menu shortcuts (`midas.ico`, 16 to 256 px), the taskbar icon of the Midas Terminal window, the browser tab, and the logo in the top bar. The corners are cut to the round coin so it looks clean on dark and light taskbars.
+  - Windows caches shortcut icons. If you still see the old one after updating, right-click the desktop and choose **Refresh**, or sign out and back in.
+
 ## v1.0.4 - 2026-12-05
 
 ### Added
