@@ -78,7 +78,8 @@ Write-Host '  Added "Midas Terminal" to your desktop and Start menu' -Foreground
 # 5. hourly auto-tracking (optional)
 Write-Host ''
 if ($cfg.PSObject.Properties.Name -contains 'clientId') {
-  Write-Host '  Auto-tracking key already saved - keeping it.'
+  Write-Host '  Auto-tracking key already saved - keeping it. Testing it now...'
+  & (Join-Path $home2 'collector.ps1') -Test
   & (Join-Path $home2 'api-setup.ps1') -Schedule
 } else {
   Write-Host '  Optional: hourly auto-tracking pulls your AH from Blizzard''s API so you don''t have to scan in game.'

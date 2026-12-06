@@ -124,97 +124,141 @@ foreach ($house in $cfg.houses) {
 if ($total -eq 0) { Log 'API returned no auctions - nothing saved'; exit 3 }
 
 # ---- history store ---------------------------------------------------------------
-function Load-Json($name, $default) {
+# JSON is written by hand: JavaScriptSerializer.Serialize trips over PowerShell's hidden
+# PSObject wrappers ("circular reference ... PSParameterizedProperty"). Reading is fine.
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+function Load-Json($name) {
   $p = Join-Path $dataDir $name
   if (Test-Path $p) { try { return $ser.DeserializeObject([IO.File]::ReadAllText($p)) } catch { Log "Could not read $name, starting fresh" } }
-  return $default
+  return $null
 }
-function Save-Json($name, $obj) {
-  $p = Join-Path $dataDir $name
-  [IO.File]::WriteAllText("$p.tmp", $ser.Serialize($obj))
-  Move-Item -Force "$p.tmp" $p
+function Save-Text($path, [string]$text) {
+  [IO.File]::WriteAllText("$path.tmp", $text, $utf8)
+  Move-Item -Force "$path.tmp" $path
 }
+function JStr($v) { if ($null -eq $v) { 'null' } else { $ser.Serialize([string]$v) } }
 
-# hourly snapshots, last 72 hours
-$hourly = Load-Json 'hourly.json' $null
+# hourly snapshots, last 72 hours: { "snaps": [ { "ts": N, "d": { "id": [low, units, auctions] } } ] }
 $snaps = New-Object System.Collections.ArrayList
+$hourly = Load-Json 'hourly.json'
 if ($hourly -and $hourly.ContainsKey('snaps')) { foreach ($s in $hourly['snaps']) { if ($now - [long]$s['ts'] -le 72 * 3600) { [void]$snaps.Add($s) } } }
 $d = New-Object 'System.Collections.Generic.Dictionary[string,object]'
-foreach ($id in $low.Keys) { $d[[string]$id] = [object[]]@($low[$id], $qty[$id], $cnt[$id]) }
+foreach ($id in $low.Keys) { $a = New-Object 'long[]' 3; $a[0] = $low[$id]; $a[1] = $qty[$id]; $a[2] = $cnt[$id]; $d[[string]$id] = $a }
 $snap = New-Object 'System.Collections.Generic.Dictionary[string,object]'
-$snap['ts'] = $now; $snap['d'] = $d
+$snap['ts'] = [long]$now; $snap['d'] = $d
 [void]$snaps.Add($snap)
-$hourlyOut = New-Object 'System.Collections.Generic.Dictionary[string,object]'
-$hourlyOut['snaps'] = $snaps.ToArray()
-Save-Json 'hourly.json' $hourlyOut
+$sb = New-Object System.Text.StringBuilder
+[void]$sb.Append('{"snaps":[')
+$first = $true
+foreach ($s in $snaps) {
+  if (-not $first) { [void]$sb.Append(',') }; $first = $false
+  [void]$sb.Append('{"ts":').Append([string][long]$s['ts']).Append(',"d":{')
+  $f2 = $true
+  foreach ($kv in $s['d'].GetEnumerator()) {
+    if (-not $f2) { [void]$sb.Append(',') }; $f2 = $false
+    $v = $kv.Value
+    [void]$sb.Append('"').Append($kv.Key).Append('":[').Append([string][long]$v[0]).Append(',').Append([string][long]$v[1]).Append(',').Append([string][long]$v[2]).Append(']')
+  }
+  [void]$sb.Append('}}')
+}
+[void]$sb.Append(']}')
+Save-Text (Join-Path $dataDir 'hourly.json') $sb.ToString()
 
-# daily candles of the lowest price: [open, high, low, close, units at close], last 120 days
-$candles = Load-Json 'candles.json' $null
+# daily candles of the lowest price: { "id": { "day": [open, high, low, close, units at close] } }, last 120 days
+$candles = Load-Json 'candles.json'
 if (-not $candles) { $candles = New-Object 'System.Collections.Generic.Dictionary[string,object]' }
 $dk = [string]$day
 foreach ($id in $low.Keys) {
-  $k = [string]$id; $p = $low[$id]
+  $k = [string]$id; $p = [long]$low[$id]
   if (-not $candles.ContainsKey($k)) { $candles[$k] = New-Object 'System.Collections.Generic.Dictionary[string,object]' }
   $c = $candles[$k]
+  $a = New-Object 'long[]' 5
   if ($c.ContainsKey($dk)) {
     $o = $c[$dk]
-    $c[$dk] = [object[]]@($o[0], [math]::Max([long]$o[1], $p), [math]::Min([long]$o[2], $p), $p, $qty[$id])
-  } else {
-    $c[$dk] = [object[]]@($p, $p, $p, $p, $qty[$id])
-  }
+    $a[0] = [long]$o[0]; $a[1] = [math]::Max([long]$o[1], $p); $a[2] = [math]::Min([long]$o[2], $p)
+  } else { $a[0] = $p; $a[1] = $p; $a[2] = $p }
+  $a[3] = $p; $a[4] = [long]$qty[$id]
+  $c[$dk] = $a
 }
+$sb = New-Object System.Text.StringBuilder
+[void]$sb.Append('{'); $first = $true
 foreach ($k in @($candles.Keys)) {
   $c = $candles[$k]
   foreach ($dd in @($c.Keys)) { if ([int]$dd -lt $day - 120) { [void]$c.Remove($dd) } }
-  if ($c.Count -eq 0) { [void]$candles.Remove($k) }
+  if ($c.Count -eq 0) { [void]$candles.Remove($k); continue }
+  if (-not $first) { [void]$sb.Append(',') }; $first = $false
+  [void]$sb.Append('"').Append($k).Append('":{')
+  $f2 = $true
+  foreach ($kv in $c.GetEnumerator()) {
+    if (-not $f2) { [void]$sb.Append(',') }; $f2 = $false
+    $v = $kv.Value
+    [void]$sb.Append('"').Append($kv.Key).Append('":[').Append([string][long]$v[0]).Append(',').Append([string][long]$v[1]).Append(',').Append([string][long]$v[2]).Append(',').Append([string][long]$v[3]).Append(',').Append([string][long]$v[4]).Append(']')
+  }
+  [void]$sb.Append('}')
 }
-Save-Json 'candles.json' $candles
+[void]$sb.Append('}')
+$candlesJson = $sb.ToString()
+Save-Text (Join-Path $dataDir 'candles.json') $candlesJson
 
 # ---- dashboard file ------------------------------------------------------------------
 # hourly series transposed per item: { id: [[snapIndex, low, units], ...] }
-$tsList = New-Object System.Collections.ArrayList
-$series = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+$series = New-Object 'System.Collections.Generic.Dictionary[string,System.Text.StringBuilder]'
+$tsParts = New-Object System.Collections.ArrayList
 $i = 0
 foreach ($s in $snaps) {
-  [void]$tsList.Add([long]$s['ts'])
+  [void]$tsParts.Add([string][long]$s['ts'])
   foreach ($kv in $s['d'].GetEnumerator()) {
-    if (-not $series.ContainsKey($kv.Key)) { $series[$kv.Key] = New-Object System.Collections.ArrayList }
-    [void]$series[$kv.Key].Add([object[]]@($i, $kv.Value[0], $kv.Value[1]))
+    $b = $null
+    if (-not $series.TryGetValue($kv.Key, [ref]$b)) { $b = New-Object System.Text.StringBuilder; $series[$kv.Key] = $b } else { [void]$b.Append(',') }
+    $v = $kv.Value
+    [void]$b.Append('[').Append([string]$i).Append(',').Append([string][long]$v[0]).Append(',').Append([string][long]$v[1]).Append(']')
   }
   $i++
 }
-$hs = New-Object 'System.Collections.Generic.Dictionary[string,object]'
-foreach ($kv in $series.GetEnumerator()) { $hs[$kv.Key] = $kv.Value.ToArray() }
+$sb = New-Object System.Text.StringBuilder
+[void]$sb.Append('{'); $first = $true
+foreach ($kv in $series.GetEnumerator()) {
+  if (-not $first) { [void]$sb.Append(',') }; $first = $false
+  [void]$sb.Append('"').Append($kv.Key).Append('":[').Append($kv.Value.ToString()).Append(']')
+}
+[void]$sb.Append('}')
+$hourlyJson = $sb.ToString()
 
 # order book: cheapest 20 price levels per item, flat [p1, q1, p2, q2, ...]
-$book = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+$sb = New-Object System.Text.StringBuilder
+[void]$sb.Append('{'); $first = $true
 foreach ($id in $lad.Keys) {
-  $flat = New-Object System.Collections.ArrayList; $n = 0
-  foreach ($kv in $lad[$id].GetEnumerator()) { [void]$flat.Add($kv.Key); [void]$flat.Add($kv.Value); $n++; if ($n -ge 20) { break } }
-  $book[[string]$id] = $flat.ToArray()
+  if (-not $first) { [void]$sb.Append(',') }; $first = $false
+  [void]$sb.Append('"').Append([string]$id).Append('":[')
+  $n = 0
+  foreach ($kv in $lad[$id].GetEnumerator()) {
+    if ($n) { [void]$sb.Append(',') }
+    [void]$sb.Append([string][long]$kv.Key).Append(',').Append([string][long]$kv.Value)
+    $n++; if ($n -ge 20) { break }
+  }
+  [void]$sb.Append(']')
 }
+[void]$sb.Append('}')
+$bookJson = $sb.ToString()
 
-$out = New-Object 'System.Collections.Generic.Dictionary[string,object]'
-$out['region'] = $cfg.region; $out['ruleset'] = $cfg.ruleset; $out['houses'] = [object[]]@($cfg.houses)
-$out['updated'] = $now; $out['auctions'] = $total
-$out['hourlyTs'] = $tsList.ToArray(); $out['hourly'] = $hs
-$out['candles'] = $candles; $out['book'] = $book
-$js = 'window.MIDAS_API = ' + $ser.Serialize($out) + ';'
-$target = Join-Path $appDir 'api_data.js'
-[IO.File]::WriteAllText("$target.tmp", $js, (New-Object System.Text.UTF8Encoding($false)))
-Move-Item -Force "$target.tmp" $target
+$housesJson = (@($cfg.houses) | ForEach-Object { [string][int]$_ }) -join ','
+$js = 'window.MIDAS_API = {"region":' + (JStr $cfg.region) + ',"ruleset":' + [string][int]$cfg.ruleset + ',"houses":[' + $housesJson + ']' +
+  ',"updated":' + [string][long]$now + ',"auctions":' + [string][long]$total + ',"hourlyTs":[' + ($tsParts -join ',') + ']' +
+  ',"hourly":' + $hourlyJson + ',"candles":' + $candlesJson + ',"book":' + $bookJson + '};'
+Save-Text (Join-Path $appDir 'api_data.js') $js
 
 # ---- item names for new Forever items (IDs the bundled Classic list doesn't have) ----------------
-$names = Load-Json 'names.json' $null
+# names.json: { "id": ["name", quality, "class", "subclass", sell, ilvl, reqlvl] } or { "id": [null, triedAt] }
+$names = Load-Json 'names.json'
 if (-not $names) { $names = New-Object 'System.Collections.Generic.Dictionary[string,object]' }
 $QI = @{ POOR = 0; COMMON = 1; UNCOMMON = 2; RARE = 3; EPIC = 4; LEGENDARY = 5; ARTIFACT = 6; HEIRLOOM = 7 }
 $fetched = 0; $failed = 0
-foreach ($id in $low.Keys) {
+foreach ($id in @($low.Keys)) {
   if ($id -lt 25000) { continue }
   $k = [string]$id
   if ($names.ContainsKey($k)) {
     $e = $names[$k]
-    if ($e[0] -ne $null -or ($now - [long]$e[1]) -lt 3 * 86400) { continue }   # known, or a recent miss
+    if ($null -ne $e[0] -or ($now - [long]$e[1]) -lt 3 * 86400) { continue }   # known, or a recent miss
   }
   if ($fetched + $failed -ge 400) { break }
   try {
@@ -222,18 +266,29 @@ foreach ($id in $low.Keys) {
     $q = 1; if ($it['quality'] -and $QI.ContainsKey([string]$it['quality']['type'])) { $q = $QI[[string]$it['quality']['type']] }
     $cls = if ($it['item_class']) { [string]$it['item_class']['name'] } else { '' }
     $sub = if ($it['item_subclass']) { [string]$it['item_subclass']['name'] } else { '' }
-    $names[$k] = [object[]]@([string]$it['name'], $q, $cls, $sub, [long]$it['sell_price'], [int]$it['level'], [int]$it['required_level'])
-    $fetched++
+    $e = New-Object 'object[]' 7
+    $e[0] = [string]$it['name']; $e[1] = [long]$q; $e[2] = $cls; $e[3] = $sub; $e[4] = [long]$it['sell_price']; $e[5] = [long]$it['level']; $e[6] = [long]$it['required_level']
+    $names[$k] = $e; $fetched++
   } catch {
-    $names[$k] = [object[]]@($null, $now); $failed++
+    $e = New-Object 'object[]' 2; $e[0] = $null; $e[1] = [long]$now
+    $names[$k] = $e; $failed++
   }
 }
-if ($fetched -or $failed) { Save-Json 'names.json' $names }
-$good = New-Object 'System.Collections.Generic.Dictionary[string,object]'
-foreach ($kv in $names.GetEnumerator()) { if ($kv.Value[0] -ne $null) { $good[$kv.Key] = $kv.Value } }
-$nt = Join-Path $appDir 'item_names.js'
-[IO.File]::WriteAllText("$nt.tmp", 'window.MIDAS_NAMES = ' + $ser.Serialize($good) + ';', (New-Object System.Text.UTF8Encoding($false)))
-Move-Item -Force "$nt.tmp" $nt
+$all = New-Object System.Text.StringBuilder; $good = New-Object System.Text.StringBuilder
+[void]$all.Append('{'); [void]$good.Append('{'); $fa = $true; $fg = $true
+foreach ($kv in $names.GetEnumerator()) {
+  $e = $kv.Value
+  if ($null -eq $e[0]) {
+    $txt = '"' + $kv.Key + '":[null,' + [string][long]$e[1] + ']'
+  } else {
+    $txt = '"' + $kv.Key + '":[' + (JStr $e[0]) + ',' + [string][long]$e[1] + ',' + (JStr $e[2]) + ',' + (JStr $e[3]) + ',' + [string][long]$e[4] + ',' + [string][long]$e[5] + ',' + [string][long]$e[6] + ']'
+    if (-not $fg) { [void]$good.Append(',') }; $fg = $false; [void]$good.Append($txt)
+  }
+  if (-not $fa) { [void]$all.Append(',') }; $fa = $false; [void]$all.Append($txt)
+}
+[void]$all.Append('}'); [void]$good.Append('}')
+if ($fetched -or $failed) { Save-Text (Join-Path $dataDir 'names.json') $all.ToString() }
+Save-Text (Join-Path $appDir 'item_names.js') ('window.MIDAS_NAMES = ' + $good.ToString() + ';')
 
 Log ("names: {0} looked up, {1} not in the API" -f $fetched, $failed)
 Log ("OK  houses {0}  auctions {1}  items {2}  snapshots {3}" -f ($cfg.houses -join ','), $total, $low.Count, $snaps.Count)
