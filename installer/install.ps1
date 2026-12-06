@@ -1,4 +1,4 @@
-# Midas Terminal + MidasFarm installer
+﻿# Midas Terminal + MidasFarm installer
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $MT_Home = Join-Path $env:LOCALAPPDATA 'MidasTerminal'
@@ -47,6 +47,10 @@ if (-not (Test-Path (Join-Path $addons 'Midas'))) {
 }
 
 # 3. dashboard app
+# stop a running Midas Terminal (tray icon) so it restarts with the new version
+Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+  Where-Object { $_.CommandLine -like '*MidasTerminal*launcher.ps1*' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 $home2 = Join-Path $env:LOCALAPPDATA 'MidasTerminal'
 $appDir = Join-Path $home2 'app'
 New-Item -ItemType Directory -Force -Path $appDir | Out-Null

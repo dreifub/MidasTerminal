@@ -3,6 +3,15 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v1.4.1 - 2026-12-06
+
+### Changed
+- **Closing the window no longer quits.** Midas Terminal now lives in the system tray. Clicking **X** sends it to the taskbar (it comes back minimized), and the first time you'll get a tip saying it's still running. **To quit, right-click the Midas icon in the system tray and choose Exit.** That also closes the window.
+- Tray icon menu: **Open Midas Terminal** (or double-click the icon), **Update market data now** (asks Blizzard for a new snapshot right away), **Exit**.
+- Opening Midas Terminal from the desktop icon while it's already running brings the existing window to the front instead of opening a second one.
+- It keeps watching for new Midas scans the whole time it's running (before, it stopped after 8 hours or when the window closed).
+- Install and Uninstall stop a running Midas Terminal first, so an update takes effect right away and uninstalling removes the tray icon.
+
 ## v1.4.0 - 2026-12-06
 
 ### New

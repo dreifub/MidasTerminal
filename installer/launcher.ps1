@@ -1,6 +1,7 @@
-# Midas Terminal launcher
-# Copies your newest Midas scan (and MidasFarm data) into data.js, opens the dashboard
-# as an app window, and keeps data.js fresh while the window stays open.
+﻿# Midas Terminal launcher
+# Copies your newest Midas scan (and MidasFarm data) into data.js, opens the dashboard as an app
+# window, and stays in the system tray: closing the window sends the terminal to the taskbar
+# (it reopens minimized) instead of quitting. Tray icon > Exit quits. Keeps data.js fresh meanwhile.
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $app  = Join-Path $here 'app'
@@ -45,28 +46,119 @@ if ($cfg.clientId -and (-not (Test-Path $api) -or ((Get-Date) - (Get-Item $api).
   Start-Process 'wscript.exe' -ArgumentList ('"' + (Join-Path $here 'run_hidden.vbs') + '" "' + (Join-Path $here 'collector.ps1') + '"')
 }
 
-# open as an app window (Edge, then Chrome, then default browser)
+# browser for the app window (Edge, then Chrome, then the default browser)
 $url = 'file:///' + (((Join-Path $app 'index.html') -replace '\\', '/') -replace ' ', '%20')
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe", "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
-if ($edge) { Start-Process $edge "--app=$url --window-size=1600,950" }
-elseif ($chrome) { Start-Process $chrome "--app=$url --window-size=1600,950" }
-else { Start-Process $url }
-
-# watch for new scans while the browser is open (WoW saves on logout or /reload).
-# Only one watcher at a time; a second launch just refreshes data.js and opens a window.
-$mutex = New-Object System.Threading.Mutex($false, 'MidasTerminalWatcher')
-if (-not $mutex.WaitOne(0)) { exit }
-$last = if ($midas) { $midas.LastWriteTime } else { [datetime]::MinValue }
-$deadline = (Get-Date).AddHours(8)
-Start-Sleep -Seconds 20
-while ((Get-Date) -lt $deadline) {
-  if (-not (Get-Process -Name msedge, chrome -ErrorAction SilentlyContinue)) { break }
-  $m = Find-Midas
-  if ($m -and $m.LastWriteTime -gt $last) {
-    Start-Sleep -Seconds 3   # let WoW finish writing
-    try { Write-Data $m; $last = $m.LastWriteTime } catch { }
-  }
-  Start-Sleep -Seconds 15
+function Open-Window {
+  if ($edge) { Start-Process $edge "--app=$url --window-size=1600,950" }
+  elseif ($chrome) { Start-Process $chrome "--app=$url --window-size=1600,950" }
+  else { Start-Process $url }
 }
-$mutex.ReleaseMutex()
+
+# one copy at a time: launching again just brings the running terminal to the front
+$showEvt = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::AutoReset, 'MidasTerminalShow')
+$mutex = New-Object System.Threading.Mutex($false, 'MidasTerminalTray')
+if (-not $mutex.WaitOne(0)) { [void]$showEvt.Set(); exit }
+
+$last = if ($midas) { $midas.LastWriteTime } else { [datetime]::MinValue }
+function Watch-Scans {   # WoW saves Midas.lua on logout or /reload
+  $m = Find-Midas
+  if ($m -and $m.LastWriteTime -gt $script:last) {
+    Start-Sleep -Seconds 3   # let WoW finish writing
+    try { Write-Data $m; $script:last = $m.LastWriteTime } catch { }
+  }
+}
+
+try {
+  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+  Add-Type -TypeDefinition @"
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class MTWin {
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  // the terminal's window: a visible top-level window whose title starts with "Midas Terminal"
+  public static IntPtr Find(string prefix) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows(delegate(IntPtr h, IntPtr l) {
+      if (!IsWindowVisible(h)) return true;
+      StringBuilder sb = new StringBuilder(256); GetWindowText(h, sb, 256);
+      if (sb.ToString().StartsWith(prefix, StringComparison.Ordinal)) { found = h; return false; }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+}
+"@
+  $TITLE = 'Midas Terminal'
+  $script:pending = [datetime]::MinValue   # a window we started that hasn't appeared yet
+  $script:minimizeNext = $false            # minimize it when it appears (reopened after X)
+  $script:hadWindow = $false; $script:exiting = $false; $script:tipShown = $false; $script:tick = 0
+
+  function Show-Terminal {
+    $h = [MTWin]::Find($TITLE)
+    if ($h -ne [IntPtr]::Zero) { [void][MTWin]::ShowWindow($h, 9); [void][MTWin]::SetForegroundWindow($h) }   # 9 = restore
+    elseif ((Get-Date) -gt $script:pending) { $script:minimizeNext = $false; $script:pending = (Get-Date).AddSeconds(25); Open-Window }
+  }
+
+  $tray = New-Object System.Windows.Forms.NotifyIcon
+  $icoPath = Join-Path $here 'midas.ico'
+  $tray.Icon = if (Test-Path $icoPath) { New-Object System.Drawing.Icon($icoPath) } else { [System.Drawing.SystemIcons]::Application }
+  $tray.Text = 'Midas Terminal'
+  $menu = New-Object System.Windows.Forms.ContextMenuStrip
+  $miOpen = $menu.Items.Add('Open Midas Terminal'); $miOpen.Font = New-Object System.Drawing.Font($miOpen.Font, [System.Drawing.FontStyle]::Bold)
+  $miOpen.add_Click({ Show-Terminal })
+  $miPull = $menu.Items.Add('Update market data now')
+  $miPull.add_Click({ if ($cfg.clientId) { Start-Process 'wscript.exe' -ArgumentList ('"' + (Join-Path $here 'run_hidden.vbs') + '" "' + (Join-Path $here 'collector.ps1') + '"'); $tray.ShowBalloonTip(3000, 'Midas Terminal', 'Checking Blizzard for a new AH snapshot...', 'Info') } else { $tray.ShowBalloonTip(4000, 'Midas Terminal', 'Auto-tracking is off. Run "Midas Terminal - API setup" from the Start menu.', 'Info') } })
+  [void]$menu.Items.Add('-')
+  $miExit = $menu.Items.Add('Exit')
+  $miExit.add_Click({
+    $script:exiting = $true
+    $h = [MTWin]::Find($TITLE); if ($h -ne [IntPtr]::Zero) { [void][MTWin]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }   # WM_CLOSE
+    $tray.Visible = $false; $tray.Dispose(); [System.Windows.Forms.Application]::Exit()
+  })
+  $tray.ContextMenuStrip = $menu
+  $tray.add_MouseDoubleClick({ Show-Terminal })
+  $tray.add_BalloonTipClicked({ Show-Terminal })
+  $tray.Visible = $true
+
+  $script:pending = (Get-Date).AddSeconds(25); Open-Window
+
+  $timer = New-Object System.Windows.Forms.Timer
+  $timer.Interval = 1000
+  $timer.add_Tick({
+    if ($script:exiting) { return }
+    try {
+      if ($showEvt.WaitOne(0)) { Show-Terminal }
+      $h = [MTWin]::Find($TITLE)
+      if ($h -ne [IntPtr]::Zero) {
+        if ($script:minimizeNext) { [void][MTWin]::ShowWindow($h, 6); $script:minimizeNext = $false }   # 6 = minimize
+        $script:pending = [datetime]::MinValue; $script:hadWindow = $true
+      } elseif ($script:hadWindow -and (Get-Date) -gt $script:pending) {
+        # the window was closed with X: bring it back minimized in the taskbar instead of quitting
+        $script:hadWindow = $false; $script:minimizeNext = $true; $script:pending = (Get-Date).AddSeconds(25); Open-Window
+        if (-not $script:tipShown) { $script:tipShown = $true; $tray.ShowBalloonTip(6000, 'Midas Terminal is still running', 'It is in your taskbar. To quit, right-click the Midas icon in the system tray and choose Exit.', 'Info') }
+      } elseif ((Get-Date) -gt $script:pending) { $script:pending = [datetime]::MaxValue }   # browser never showed a window: stop trying
+      $script:tick++
+      if ($script:tick % 15 -eq 0) { Watch-Scans }
+    } catch { Write-MTError 'launcher' $_.Exception.Message }
+  })
+  $timer.Start()
+  [System.Windows.Forms.Application]::Run()
+  $timer.Stop()
+} catch {
+  # no tray available (very unusual): old behaviour - open the window and refresh data while it's open
+  Write-MTError 'launcher' ('Tray icon unavailable: ' + $_.Exception.Message)
+  Open-Window
+  $deadline = (Get-Date).AddHours(8)
+  Start-Sleep -Seconds 20
+  while ((Get-Date) -lt $deadline) {
+    if (-not (Get-Process -Name msedge, chrome -ErrorAction SilentlyContinue)) { break }
+    Watch-Scans; Start-Sleep -Seconds 15
+  }
+} finally { try { $mutex.ReleaseMutex() } catch { } }
