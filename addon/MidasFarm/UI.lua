@@ -233,21 +233,85 @@ ev:SetScript("OnEvent", function(_, event)
       API.RegisterCallback("SCAN_COMPLETE", function()
         C_Timer.After(2, function()
           NS.CacheNames()
+          if NS.CheckAlerts then NS.CheckAlerts() end
           if frame and frame:IsShown() then NS.Refresh() end
         end)
       end)
     end
     if NS.db.settings.loginMessage then C_Timer.After(8, report) end
+    C_Timer.After(10, function() if NS.CheckAlerts then NS.CheckAlerts() end end)
   elseif event == "SKILL_LINES_CHANGED" and NS.db then
     NS.ScanProfessions()
   end
 end)
 
+-- Price alerts -------------------------------------------------------------------------
+-- /farm alert [item] below|above <gold>   /farm alerts   /farm alert clear <id|all>
+local function checkAlerts(quiet)
+  local API = _G.MidasAPI
+  if not (API and NS.db and NS.db.alerts) then return end
+  local hits = 0
+  for id, a in pairs(NS.db.alerts) do
+    local info = API.GetMarketInfo(id)
+    local cur = info and info.current
+    if cur then
+      local hit = (a.op == "below" and cur <= a.price) or (a.op == "above" and cur >= a.price)
+      if hit and a.fired ~= cur then
+        a.fired = cur; hits = hits + 1
+        local _, link = GetItemInfo(id)
+        local txt = string.format("%s is %s %s (now %s)", link or a.name or ("item:" .. id), a.op, money(a.price), money(cur))
+        print("|cffE8B44AMidas Farm alert|r " .. txt)
+        if RaidWarningFrame and RaidNotice_AddMessage then
+          RaidNotice_AddMessage(RaidWarningFrame, "Midas: " .. (a.name or id) .. " " .. a.op .. " " .. money(a.price), ChatTypeInfo["RAID_WARNING"])
+        end
+      elseif not hit then
+        a.fired = nil
+      end
+    end
+  end
+  if hits > 0 and SOUNDKIT and SOUNDKIT.RAID_WARNING then PlaySound(SOUNDKIT.RAID_WARNING) end
+end
+NS.CheckAlerts = checkAlerts
+
+local function alertCmd(msg)
+  NS.db.alerts = NS.db.alerts or {}
+  local low = msg:lower()
+  if low:match("^alerts?%s*$") then
+    local n = 0
+    for id, a in pairs(NS.db.alerts) do
+      n = n + 1
+      local _, link = GetItemInfo(id)
+      print(string.format("  [%d] %s %s %s", id, link or a.name or "?", a.op, money(a.price)))
+    end
+    if n == 0 then print("|cffE8B44AMidas Farm|r no alerts. Example: /farm alert [shift-click item] below 5") end
+    return
+  end
+  local clear = low:match("^alerts?%s+clear%s*(%S*)")
+  if clear then
+    if clear == "" or clear == "all" then wipe(NS.db.alerts); print("|cffE8B44AMidas Farm|r all alerts cleared")
+    else NS.db.alerts[tonumber(clear) or 0] = nil; print("|cffE8B44AMidas Farm|r alert removed") end
+    return
+  end
+  local id = tonumber(msg:match("item:(%d+)") or low:match("^alerts?%s+(%d+)"))
+  local op = low:match("%s(below)%s") or low:match("%s(above)%s")
+  local gold = tonumber(low:match("([%d%.]+)%s*g?%s*$"))
+  if not (id and op and gold and gold > 0) then
+    print("|cffE8B44AMidas Farm|r usage: /farm alert [shift-click item] below 5   (or above; price in gold)")
+    return
+  end
+  local name = GetItemInfo(id) or (NS.CATALOG[id] and NS.CATALOG[id][1])
+  NS.db.alerts[id] = { op = op, price = math.floor(gold * 10000 + 0.5), name = name }
+  print(string.format("|cffE8B44AMidas Farm|r alert set: %s %s %s", name or ("item:" .. id), op, money(gold * 10000)))
+  checkAlerts()
+end
+
 SLASH_MIDASFARM1 = "/farm"
 SLASH_MIDASFARM2 = "/midasfarm"
-SlashCmdList.MIDASFARM = function(msg)
-  msg = (msg or ""):lower()
-  if msg == "report" then report()
+SlashCmdList.MIDASFARM = function(raw)
+  raw = raw or ""
+  local msg = raw:lower()
+  if msg:match("^alert") then alertCmd(raw)
+  elseif msg == "report" then report()
   elseif msg == "login" then
     NS.db.settings.loginMessage = not NS.db.settings.loginMessage
     print("|cffE8B44AMidas Farm|r login report " .. (NS.db.settings.loginMessage and "on" or "off"))

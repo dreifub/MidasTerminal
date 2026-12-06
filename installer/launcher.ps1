@@ -36,6 +36,12 @@ if ($midas) { Write-Data $midas } else {
   [IO.File]::WriteAllText((Join-Path $app 'data.js'), '', $utf8)
 }
 
+# auto-tracking on but the last pull is over an hour old: refresh it in the background
+$api = Join-Path $app 'api_data.js'
+if ($cfg.clientId -and (-not (Test-Path $api) -or ((Get-Date) - (Get-Item $api).LastWriteTime).TotalMinutes -gt 65)) {
+  Start-Process 'wscript.exe' -ArgumentList ('"' + (Join-Path $here 'run_hidden.vbs') + '" "' + (Join-Path $here 'collector.ps1') + '"')
+}
+
 # open as an app window (Edge, then Chrome, then default browser)
 $url = 'file:///' + (((Join-Path $app 'index.html') -replace '\\', '/') -replace ' ', '%20')
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1

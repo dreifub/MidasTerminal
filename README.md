@@ -7,7 +7,8 @@ A trading-platform-style market dashboard and an in-game farm advisor for the [M
 | Part | What it does |
 |---|---|
 | **MidasFarm** (`addon/MidasFarm`) | In-game addon. Reads your Midas scans through `MidasAPI`, scores every farmable item by price, trend and supply, and tells you what to farm today. It only shows the sources your professions can gather (Herbalism, Mining, Skinning, Fishing), and mob drops are always on. Type `/farm`. |
-| **Midas Terminal** (`dashboard`) | Desktop dashboard: ticker tape, watchlist, gainers, losers, supply squeeze, price and volume charts, a market heatmap, a portfolio (account value, allocation, AH activity) and a screener. |
+| **Midas Terminal** (`dashboard`) | A trading terminal for the AH. It has sector indices (cloth, herbs, ore, leather, elementals, fish) and a watchlist with sparklines. Charts come as candlesticks or a line, with MA 7, MA 20, a fair-price line, an item-vs-item compare and volume. You also get a Level 2 order book with a depth chart, a trade ticket (cost, 5% or 15% cut, profit, break-even) and Positions with P&L. The bottom tabs cover a flip finder, price alerts, farm picks, a screener, a heatmap and account history. Every item gets a ticker symbol, such as RUNE for Runecloth. |
+| **Auto-tracking** (`installer/collector.ps1`) | Optional. Every hour it pulls your faction's auction house from Blizzard's official Game Data API, so you get hourly prices, daily candles and a fresh order book without scanning in game. |
 
 ## Install (Windows)
 
@@ -20,11 +21,27 @@ A trading-platform-style market dashboard and an in-game farm advisor for the [M
 
 To uninstall, run `Uninstall.bat`. That removes the dashboard and shortcuts. Delete `Interface\AddOns\MidasFarm` yourself if you also want the addon gone.
 
+## Hourly auto-tracking (no in-game scans)
+
+WoW Forever auction data is available from Blizzard's official API: namespace `dynamic-forever-us`, `/data/wow/ruleset/{id}/auctions/{house}`. The installer offers to set this up, and you can also run **Midas Terminal - API setup** from the Start menu later.
+
+1. Create a free client at https://develop.battle.net/access/clients. Any name works, and you can use `http://localhost` for the URLs.
+2. Paste the Client ID and Secret when asked. The secret is encrypted for your Windows user with DPAPI.
+3. A scheduled task named *Midas Terminal Collector* runs every hour. History is stored in `%LOCALAPPDATA%\MidasTerminal\data`: 72 hours of hourly snapshots and 120 days of daily candles.
+
+The defaults are ruleset 1 (PvP) and house 113 (Horde). Community mapping for other houses: Alliance 110, Horde 113, Blackwater 116 on PvP; 111/114/117 on Normal. To change it, edit `houses` in `%LOCALAPPDATA%\MidasTerminal\config.json`. Running `collector.ps1 -Test` prints a few live prices, so you can check them against the in-game AH.
+
+## Price alerts
+
+- Dashboard: select an item, click **Alert**, and set "drops below" or "rises above". Alerts show in a banner and as a desktop notification when new data arrives.
+- In game: `/farm alert [shift-click item] below 5` (price in gold), `/farm alerts` to list them, `/farm alert clear <id|all>` to remove them. Alerts are checked after every Midas scan and at login.
+
 ## Daily use
 
 - In game, scan at the AH with Midas, then type `/farm`. You also get a top-3 report at login (`/farm login` turns it on or off).
 - WoW only saves scan data when you log out or `/reload`. While the dashboard window is open, it picks up new data within about 30 seconds of that.
 - You can also drag any `Midas.lua` and `MidasFarm.lua` onto the dashboard.
+- Keyboard: `/` jumps to search (type a symbol or a name), the arrow keys move through the watchlist, and Enter in **Compare** overlays a second item.
 
 ## How picks are scored
 

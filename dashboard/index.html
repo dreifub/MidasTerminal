@@ -5,111 +5,131 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Midas Terminal</title>
 <style>
-:root{--bg:#0b0e13;--panel:#121720;--panel2:#171d28;--line:#222a37;--grid:#1d2430;--txt:#e6e9ef;--mut:#7f8a9c;--up:#26c281;--dn:#f05050;--upa:rgba(38,194,129,.28);--dna:rgba(240,80,80,.28);--gold:#e8b44a;--info:#4aa3f0;--warn:#f0c24a}
-*{box-sizing:border-box}html,body{margin:0;height:100%}
-body{background:var(--bg);color:var(--txt);font:13px/1.35 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;overflow:hidden}
-button{font:inherit;color:inherit;cursor:pointer}
-.up{color:var(--up)}.dn{color:var(--dn)}.mut{color:var(--mut)}.info{color:var(--info)}.warn{color:var(--warn)}
-.g{color:#ffd76a}.s{color:#c7cbd4}.c{color:#d99a62}
-header{display:flex;align-items:center;gap:14px;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
-.logo{font-weight:800;letter-spacing:.08em;color:var(--gold);font-size:15px;white-space:nowrap}.logo span{color:var(--txt);font-weight:600}
-select,input{background:var(--panel2);border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:6px 8px;font:inherit}
-#searchwrap{position:relative;flex:1;max-width:380px}#search{width:100%}
-#sres{position:absolute;top:34px;left:0;right:0;background:var(--panel2);border:1px solid var(--line);border-radius:8px;z-index:20;display:none;max-height:360px;overflow:auto;box-shadow:0 10px 30px #0008}
-#sres div{padding:7px 10px;display:flex;justify-content:space-between;gap:10px;cursor:pointer}#sres div:hover{background:#ffffff0d}
-#lastscan{color:var(--mut);white-space:nowrap}#source{color:var(--mut);font-size:11px;margin-left:auto;text-align:right}
-.btn{background:var(--gold);color:#1a1408;border:0;border-radius:6px;padding:7px 12px;font-weight:700;white-space:nowrap}
-#tape{height:30px;overflow:hidden;background:#0e1219;border-bottom:1px solid var(--line);white-space:nowrap;position:relative}
-.tape-in{display:inline-block;animation:tape 70s linear infinite;padding-top:7px}#tape:hover .tape-in{animation-play-state:paused}
-.tk{margin-right:28px;cursor:pointer}.tk b{font-weight:600;margin-right:4px}
-@keyframes tape{from{transform:translateX(0)}to{transform:translateX(-50%)}}
-main{flex:1;display:grid;grid-template-columns:270px 1fr 330px;grid-template-rows:minmax(0,1fr) minmax(0,40%);gap:1px;background:var(--line);min-height:0}
-.pane{background:var(--panel);display:flex;flex-direction:column;min-height:0;min-width:0}
-.ph{display:flex;gap:4px;padding:8px;border-bottom:1px solid var(--line);flex-wrap:wrap;align-items:center}
-.ph h3{margin:0 auto 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut)}
-.seg{background:transparent;border:1px solid var(--line);border-radius:5px;padding:3px 8px;color:var(--mut);font-size:12px}
-.seg.on{background:var(--panel2);color:var(--txt);border-color:#3a4558}
-.list{overflow:auto;flex:1}
-.li,.fr{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid #1a2029;cursor:pointer}
-.li:hover,.fr:hover{background:#ffffff08}.li.on,.fr.on{background:#e8b44a14;box-shadow:inset 3px 0 var(--gold)}
-.nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nm small,.px small{display:block;font-size:11px;color:var(--mut)}
-.px{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-.star{color:var(--gold);width:14px}.rk{width:20px;color:var(--mut);text-align:right;font-variant-numeric:tabular-nums}
-#center{grid-row:1;grid-column:2}
-#ihead{padding:12px 16px 6px}.t1{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.iname{font-size:20px;font-weight:700}
-.tag{font-size:11px;padding:2px 7px;border-radius:10px;background:var(--panel2);color:var(--mut);border:1px solid var(--line)}
-.starbtn{background:transparent;border:1px solid var(--line);border-radius:5px;padding:3px 8px;color:var(--gold);font-size:12px}
-.wh{color:var(--info);font-size:12px;text-decoration:none;margin-left:auto}
-.t2{margin-top:6px;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}.big{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
-.sig{font-size:12px;padding:2px 8px;border-radius:10px;background:var(--panel2);border:1px solid var(--line)}
-#ranges{display:flex;gap:4px;padding:0 16px}
-.chartwrap{position:relative;flex:1;min-height:120px;margin:6px 8px 0}#chart{width:100%;height:100%;display:block}
-#ctip{position:absolute;display:none;background:#000c;border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:12px;pointer-events:none;white-space:nowrap}
-#stats{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);border-top:1px solid var(--line)}
-.st{background:var(--panel);padding:7px 12px}.st small,.where small,.pv small,.alloc small,.orders small{display:block;color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.05em}.st b{font-weight:600;font-variant-numeric:tabular-nums}
-.where{grid-column:1/-1;background:var(--panel);padding:7px 12px}
-#chips{display:flex;flex-wrap:wrap;gap:5px;padding:8px;border-bottom:1px solid var(--line)}
-.chip{background:transparent;border:1px solid var(--line);border-radius:14px;padding:4px 10px;font-size:12px;color:var(--mut)}
-.chip.on{background:#26c28122;border-color:#26c28166;color:var(--txt)}
-#farmsort{display:flex;gap:4px;padding:8px;border-bottom:1px solid var(--line)}
-#bottom{grid-column:1/-1;grid-row:2}
-#bottom-body{overflow:auto;flex:1;padding:10px 14px}
-.hg{margin-bottom:12px}.hg h4{margin:0 0 6px;font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.06em}
-.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px}
-.tile{border-radius:5px;padding:7px 8px;cursor:pointer;min-height:48px;border:1px solid #ffffff10}.tile b{display:block;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tile span{font-size:11px;opacity:.85}
-.port{display:grid;grid-template-columns:1.1fr 1fr 1.6fr;gap:18px}#nwchart{width:100%;height:130px;margin-top:8px}
-.abar{display:flex;height:12px;border-radius:6px;overflow:hidden;margin:6px 0 10px}
-.arow{display:flex;align-items:center;gap:8px;padding:3px 0}.arow i{width:10px;height:10px;border-radius:2px}.arow b{margin-left:auto;font-weight:600}.arow .mut{width:48px;text-align:right}
-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th{text-align:left;color:var(--mut);font-weight:500;font-size:11px;text-transform:uppercase;padding:5px 6px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--panel)}
-td{padding:5px 6px;border-bottom:1px solid #1a2029}tr[data-id]{cursor:pointer}tr[data-id]:hover td{background:#ffffff06}
-.scr th[data-sort]{cursor:pointer}.scr th.on{color:var(--gold)}
-.k{font-size:11px;padding:1px 6px;border-radius:8px;background:var(--panel2)}.k.sold{color:var(--up)}.k.bought{color:var(--info)}.k.returned{color:var(--dn)}
-.scrbar{display:flex;gap:12px;align-items:center;margin-bottom:8px}.scrbar input[type=number]{width:70px}
-.hint{color:var(--mut);padding:14px;font-size:12px}
-#empty{position:fixed;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:12px;background:var(--bg);z-index:30;text-align:center;padding:30px}
-#empty code{background:var(--panel2);padding:2px 6px;border-radius:4px}
-body.drag::after{content:"Drop Midas.lua / MidasFarm.lua";position:fixed;inset:10px;border:2px dashed var(--gold);border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:22px;background:#0b0e13dd;z-index:50}
-#flash{position:fixed;bottom:18px;left:50%;transform:translateX(-50%) translateY(80px);background:var(--panel2);border:1px solid var(--gold);padding:8px 16px;border-radius:8px;transition:.3s;z-index:40}#flash.show{transform:translateX(-50%)}
-@media (max-width:1100px){main{grid-template-columns:230px 1fr;grid-template-rows:auto auto auto}#farm{grid-column:1/-1}#bottom{grid-row:auto}body{overflow:auto}#center{min-height:420px}.port{grid-template-columns:1fr}}
+/* Trading-terminal look: near-black panels, dense tabular numbers, green/red ticks, gold accent */
+:root{--bg:#07090d;--p:#0e1218;--p2:#141a23;--p3:#1a2230;--ln:#1f2733;--grid:#18202b;--tx:#e4e8ef;--mut:#7c8798;--dim:#566173;--up:#1fc77e;--dn:#ff4d5e;--upa:rgba(31,199,126,.22);--dna:rgba(255,77,94,.22);--gold:#f0b840;--info:#45a6ff;--warn:#f5c542;--ma1:#45a6ff;--ma2:#c17cff;--cmp:#ff9f43}
+*{box-sizing:border-box;min-width:0}html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--tx);font:12.5px/1.35 "Inter","Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden;font-variant-numeric:tabular-nums}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:0}
+input,select{background:var(--p2);border:1px solid var(--ln);color:var(--tx);border-radius:4px;padding:5px 7px;font:inherit}
+input:focus,select:focus,button:focus-visible{outline:1px solid var(--gold);outline-offset:0}
+.up{color:var(--up)}.dn{color:var(--dn)}.mut{color:var(--mut)}.info{color:var(--info)}.warn{color:var(--warn)}.gold{color:var(--gold)}
+.g{color:#ffd76a}.s{color:#c9ced8}.c{color:#d8955c}
+/* top bar */
+#top{display:flex;align-items:center;gap:10px;padding:6px 10px;background:var(--p);border-bottom:1px solid var(--ln)}
+.logo{font-weight:800;letter-spacing:.12em;color:var(--gold);white-space:nowrap}.logo b{color:var(--tx);font-weight:600}
+#sw{position:relative;flex:1;max-width:420px}#q{width:100%;padding-left:26px;background:var(--p2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%237c8798' stroke-width='2'%3E%3Ccircle cx='6' cy='6' r='4.5'/%3E%3Cpath d='M9.5 9.5 13 13'/%3E%3C/svg%3E") 7px 50% no-repeat}
+#qres{position:absolute;top:31px;left:0;right:0;background:var(--p2);border:1px solid var(--ln);border-radius:5px;z-index:30;display:none;max-height:380px;overflow:auto;box-shadow:0 12px 32px #000a}
+#qres div{display:grid;grid-template-columns:52px 1fr auto auto;gap:8px;padding:6px 9px;cursor:pointer;align-items:center}#qres div:hover,#qres div.on{background:var(--p3)}
+.tk{font-weight:700;letter-spacing:.03em;color:var(--tx)}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:10px;background:var(--p2);border:1px solid var(--ln);white-space:nowrap;font-size:11.5px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--dim)}.dot.live{background:var(--up);box-shadow:0 0 6px var(--up)}.dot.stale{background:var(--warn)}
+.btn{background:var(--gold);color:#17120a;border-radius:4px;padding:5px 10px;font-weight:700;white-space:nowrap}
+.btn2{border:1px solid var(--ln);border-radius:4px;padding:4px 9px;color:var(--mut)}.btn2:hover{color:var(--tx);border-color:#334}
+/* index strip */
+#idx{display:flex;gap:1px;background:var(--ln);border-bottom:1px solid var(--ln);overflow-x:auto}
+.ix{background:var(--p);padding:5px 10px;display:grid;grid-template-columns:auto 64px;column-gap:8px;min-width:150px;flex:1;cursor:default}
+.ix small{color:var(--mut);font-size:10.5px;letter-spacing:.06em}.ix b{font-size:13px}.ix canvas{grid-row:1/3;grid-column:2;width:64px;height:28px;align-self:center}
+/* layout */
+main{flex:1;display:grid;grid-template-columns:290px minmax(0,1fr) 300px;grid-template-rows:minmax(0,1fr) minmax(170px,36%);gap:1px;background:var(--ln);min-height:0}
+.pane{background:var(--p);display:flex;flex-direction:column;min-height:0}
+.ph{display:flex;align-items:center;gap:2px;padding:5px 6px;border-bottom:1px solid var(--ln);flex-wrap:wrap;background:var(--p)}
+.ph h3{margin:0 auto 0 4px;font-size:10.5px;letter-spacing:.1em;color:var(--mut);font-weight:600;text-transform:uppercase}
+.tab{padding:4px 8px;border-radius:3px;color:var(--mut);font-size:12px}.tab:hover{color:var(--tx)}.tab.on{background:var(--p3);color:var(--tx)}
+.scroll{overflow:auto;flex:1}
+/* watchlist rows */
+.wr{display:grid;grid-template-columns:14px 1fr 56px 70px;gap:6px;align-items:center;padding:5px 8px;border-bottom:1px solid #121821;cursor:pointer}
+.wr:hover{background:#ffffff06}.wr.on{background:#f0b84012;box-shadow:inset 2px 0 var(--gold)}
+.wr .nm small{display:block;color:var(--mut);font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wr canvas{width:56px;height:22px}.wr .px{text-align:right}.wr .px small{display:block;font-size:11px}
+.star{color:var(--dim)}.star.on{color:var(--gold)}
+.chgbox{display:inline-block;min-width:58px;text-align:right;padding:1px 5px;border-radius:3px;font-weight:600;font-size:11px}
+.chgbox.up{background:var(--upa)}.chgbox.dn{background:var(--dna)}.chgbox.mut{background:var(--p2)}
+/* chart pane */
+#qhead{display:flex;align-items:flex-end;gap:14px;padding:8px 12px 6px;flex-wrap:wrap;border-bottom:1px solid var(--ln)}
+#qhead .sym{font-size:20px;font-weight:800;letter-spacing:.04em}#qhead .nm{color:var(--mut);font-size:13px}
+#qhead .last{font-size:24px;font-weight:700}.qx{display:flex;flex-direction:column;font-size:11px;color:var(--mut)}.qx b{color:var(--tx);font-size:12.5px;font-weight:600}
+.sig{padding:2px 8px;border-radius:10px;font-size:11px;border:1px solid var(--ln);background:var(--p2)}
+#tools{display:flex;gap:2px;align-items:center;padding:4px 8px;border-bottom:1px solid var(--ln);flex-wrap:wrap}
+#tools .sep{width:1px;height:16px;background:var(--ln);margin:0 6px}
+#tools .tab.ov{display:inline-flex;align-items:center;gap:5px}#tools .tab.ov i{width:9px;height:2px;display:inline-block}
+#cmp{width:110px;padding:3px 6px}
+.chart{position:relative;flex:1;min-height:200px}.chart canvas{position:absolute;inset:0;width:100%;height:100%}
+#legend{position:absolute;left:10px;top:6px;font-size:11px;color:var(--mut);pointer-events:none;white-space:nowrap}#legend b{color:var(--tx);font-weight:600;margin-right:8px}
+#stats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border-top:1px solid var(--ln)}
+.st{padding:5px 10px;border-right:1px solid var(--ln)}.st:last-child{border:0}.st small{display:block;color:var(--mut);font-size:10.5px}.st b{font-weight:600}
+/* right column: L2 + ticket */
+#l2 table{width:100%;border-collapse:collapse}#l2 td,#l2 th{padding:3px 8px;text-align:right;position:relative}#l2 th{color:var(--mut);font-weight:500;font-size:10.5px;position:sticky;top:0;background:var(--p)}
+#l2 td:first-child,#l2 th:first-child{text-align:left}
+#l2 tr td .lb{position:absolute;right:0;top:1px;bottom:1px;background:var(--dna);z-index:0}#l2 td span{position:relative;z-index:1}
+#l2 tr.mine td{color:var(--gold)}
+#depth{height:70px;width:100%;display:block;border-top:1px solid var(--ln)}
+.tkt{padding:8px 10px;border-top:1px solid var(--ln);display:grid;grid-template-columns:1fr 1fr;gap:6px 8px}
+.tkt label{display:flex;flex-direction:column;gap:2px;color:var(--mut);font-size:10.5px}.tkt input{width:100%}
+.tkt .res{grid-column:1/-1;display:grid;grid-template-columns:1fr auto;gap:2px 8px;padding-top:4px;border-top:1px dashed var(--ln)}
+/* bottom */
+#bottom{grid-column:1/-1}
+table.t{width:100%;border-collapse:collapse}.t th{position:sticky;top:0;background:var(--p);color:var(--mut);font-weight:500;font-size:10.5px;text-align:right;padding:5px 8px;border-bottom:1px solid var(--ln);white-space:nowrap;cursor:default}
+.t th.s{cursor:pointer}.t th.on{color:var(--gold)}.t td{padding:4px 8px;text-align:right;border-bottom:1px solid #121821;white-space:nowrap}
+.t td:first-child,.t th:first-child,.t .l{text-align:left}.t tr[data-id]{cursor:pointer}.t tr[data-id]:hover td{background:#ffffff05}
+.t tfoot td{font-weight:700;border-top:1px solid var(--ln);background:var(--p2)}
+.bar{display:flex;gap:10px;align-items:center;padding:6px 10px;flex-wrap:wrap;border-bottom:1px solid var(--ln)}
+.chips{display:flex;gap:4px;flex-wrap:wrap}.chip{border:1px solid var(--ln);border-radius:12px;padding:3px 9px;color:var(--mut);font-size:11.5px}.chip.on{background:var(--upa);border-color:#1fc77e66;color:var(--tx)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:3px;padding:8px}
+.tile{border-radius:3px;padding:6px 7px;cursor:pointer;min-height:44px}.tile b{display:block;font-size:12px}.tile span{font-size:10.5px;opacity:.9;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hint{color:var(--mut);padding:12px;font-size:12px}
+.acct{display:grid;grid-template-columns:1fr 1fr 1.5fr;gap:16px;padding:10px}
+#banner{display:none;background:#3a2a07;border-bottom:1px solid var(--gold);color:#ffe3a3;padding:5px 12px}#banner b{color:#fff}
+#empty{position:fixed;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;background:var(--bg);z-index:40;text-align:center;padding:30px}
+#empty code{background:var(--p2);padding:2px 6px;border-radius:3px}
+body.drag::after{content:"Drop Midas.lua / MidasFarm.lua";position:fixed;inset:10px;border:2px dashed var(--gold);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:20px;background:#07090ddd;z-index:50}
+#flash{position:fixed;bottom:16px;left:50%;transform:translate(-50%,80px);background:var(--p2);border:1px solid var(--gold);padding:7px 14px;border-radius:6px;transition:.3s;z-index:45}#flash.show{transform:translate(-50%,0)}
+#tip{position:fixed;display:none;background:#000d;border:1px solid var(--ln);border-radius:4px;padding:6px 8px;font-size:11.5px;pointer-events:none;z-index:35;white-space:nowrap}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media (max-width:1150px){body{overflow:auto}main{grid-template-columns:240px minmax(0,1fr);grid-template-rows:auto}#right{grid-column:1/-1}#center{min-height:480px}#bottom{min-height:360px}}
 </style>
 </head>
 <body>
-<header>
-  <div class="logo">MIDAS <span>TERMINAL</span></div>
-  <select id="scope" title="Realm / faction"></select>
-  <div id="searchwrap"><input id="search" placeholder="Search items..." autocomplete="off"><div id="sres"></div></div>
-  <div id="lastscan"></div>
-  <div id="source"></div>
-  <button class="btn" id="loadbtn" title="Pick Midas.lua (and MidasFarm.lua) from WTF\Account\<account>\SavedVariables">Load scan file</button>
+<div id="top">
+  <div class="logo">MIDAS <b>TERMINAL</b></div>
+  <select id="scope" title="Market"></select>
+  <div id="sw"><input id="q" placeholder="Symbol or item name   ( / )" autocomplete="off" spellcheck="false"><div id="qres"></div></div>
+  <span class="pill" id="feed"><i class="dot"></i><span>No data</span></span>
+  <span class="pill" id="clock"></span>
+  <span style="flex:1"></span>
+  <button class="btn2" id="loadbtn" title="Load Midas.lua / MidasFarm.lua from WTF\Account\&lt;account&gt;\SavedVariables">Load file</button>
   <input type="file" id="file" accept=".lua" multiple hidden>
-</header>
-<div id="tape"></div>
+</div>
+<div id="banner"></div>
+<div id="idx"></div>
 <main>
   <section class="pane" id="left">
-    <div class="ph"><button class="seg on" data-lt="watch">Watchlist</button><button class="seg" data-lt="gain">Gainers</button><button class="seg" data-lt="lose">Losers</button><button class="seg" data-lt="sq">Squeeze</button><button class="seg" data-lt="act">Most active</button></div>
-    <div class="list" id="left-list"></div>
+    <div class="ph"><button class="tab on" data-lt="watch">Watchlist</button><button class="tab" data-lt="gain">Gainers</button><button class="tab" data-lt="lose">Losers</button><button class="tab" data-lt="sq">Squeeze</button><button class="tab" data-lt="act">Active</button></div>
+    <div class="scroll" id="wl"></div>
   </section>
   <section class="pane" id="center">
-    <div id="ihead"></div>
-    <div id="ranges"></div>
-    <div class="chartwrap"><canvas id="chart"></canvas><div id="ctip"></div></div>
+    <div id="qhead"></div>
+    <div id="tools"></div>
+    <div class="chart" id="chartbox"><canvas id="chart"></canvas><div id="legend"></div></div>
     <div id="stats"></div>
   </section>
-  <section class="pane" id="farm">
-    <div class="ph"><h3>Farm today</h3></div>
-    <div id="chips"></div>
-    <div id="farmsort"></div>
-    <div class="list" id="farm-list"></div>
+  <section class="pane" id="right">
+    <div class="ph"><h3>Level 2 &middot; Order book</h3><span class="mut" id="l2age" style="font-size:10.5px"></span></div>
+    <div class="scroll" id="l2"></div>
+    <canvas id="depth"></canvas>
+    <div class="ph"><h3>Trade ticket</h3></div>
+    <div class="tkt" id="tkt"></div>
   </section>
   <section class="pane" id="bottom">
-    <div class="ph"><button class="seg" data-bt="heat">Market heatmap</button><button class="seg" data-bt="port">Portfolio</button><button class="seg" data-bt="scr">Screener</button></div>
-    <div id="bottom-body"></div>
+    <div class="ph" id="btabs"><button class="tab" data-bt="pos">Positions</button><button class="tab" data-bt="flip">Flip finder</button><button class="tab" data-bt="alert">Alerts</button><button class="tab" data-bt="farm">Farm today</button><button class="tab" data-bt="scr">Screener</button><button class="tab" data-bt="heat">Heatmap</button><button class="tab" data-bt="acct">Account</button></div>
+    <div class="scroll" id="bbody"></div>
   </section>
 </main>
-<div id="empty"><h2>No Midas data loaded</h2><p id="empty-msg">Click <b>Load scan file</b> or drop <code>Midas.lua</code> here.<br>It lives in <code>World of Warcraft\_forever_\WTF\Account\&lt;account&gt;\SavedVariables</code>.</p><button class="btn" onclick="document.getElementById('file').click()">Load scan file</button></div>
-<div id="flash"></div>
+<div id="empty"><h2>No market data loaded</h2><p id="empty-msg">Open Midas Terminal from its desktop shortcut, or click <b>Load file</b> / drop <code>Midas.lua</code> here.<br>It lives in <code>World of Warcraft\_forever_\WTF\Account\&lt;account&gt;\SavedVariables</code>.</p><button class="btn" onclick="document.getElementById('file').click()">Load file</button></div>
+<div id="flash"></div><div id="tip"></div>
 <script src="catalog.js"></script>
 <script src="data.js"></script>
-<script src="app.js"></script>
+<script src="api_data.js"></script>
+<script src="model.js"></script>
+<script src="ui.js"></script>
 </body>
 </html>

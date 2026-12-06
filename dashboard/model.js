@@ -1,0 +1,334 @@
+/* Midas Terminal - data layer: Lua parsing, Midas + Blizzard API merge, analytics */
+(function () {
+'use strict';
+const MT = window.MT = window.MT || {};
+
+// ---------------------------------------------------------------- Lua SavedVariables parser
+MT.parseLua = function parseLua(src) {
+  let i = 0; const n = src.length;
+  function ws() {
+    for (;;) {
+      while (i < n) { const c = src.charCodeAt(i); if (c === 32 || c === 9 || c === 10 || c === 13) i++; else break; }
+      if (src.startsWith('--', i)) { const e = src.indexOf('\n', i); i = e < 0 ? n : e + 1; } else return;
+    }
+  }
+  function str() {
+    const q = src[i++]; let out = '';
+    for (;;) {
+      const j = src.indexOf(q, i);
+      let b = -1;
+      for (let k = i; k < j; k++) if (src.charCodeAt(k) === 92) { b = k; break; }
+      if (b >= 0) {
+        out += src.slice(i, b); const c = src[b + 1];
+        if (c === 'n') out += '\n'; else if (c === 't') out += '\t'; else if (c === 'r') out += '\r';
+        else if (c >= '0' && c <= '9') { const m = /^\d{1,3}/.exec(src.slice(b + 1, b + 4)); out += String.fromCharCode(+m[0]); i = b + 1 + m[0].length; continue; }
+        else out += c;
+        i = b + 2;
+      } else { out += src.slice(i, j); i = j + 1; return out; }
+    }
+  }
+  const numRe = /-?(?:0x[0-9a-fA-F]+|\d+\.?\d*(?:[eE][-+]?\d+)?|\.\d+)/y;
+  const idRe = /[A-Za-z_][A-Za-z0-9_]*/y;
+  function val() {
+    ws(); const c = src[i];
+    if (c === '{') { i++; return table(); }
+    if (c === '"' || c === "'") return str();
+    numRe.lastIndex = i; const m = numRe.exec(src);
+    if (m) { i = numRe.lastIndex; return Number(m[0]); }
+    if (src.startsWith('true', i)) { i += 4; return true; }
+    if (src.startsWith('false', i)) { i += 5; return false; }
+    if (src.startsWith('nil', i)) { i += 3; return null; }
+    throw new Error('Lua parse error at ' + i);
+  }
+  function table() {
+    const t = {}; let arr = 1;
+    for (;;) {
+      ws(); const c = src[i];
+      if (c === '}') { i++; return t; }
+      if (c === ',' || c === ';') { i++; continue; }
+      if (c === '[') { i++; const k = val(); ws(); i++; ws(); i++; t[k] = val(); continue; }
+      idRe.lastIndex = i; const m = idRe.exec(src);
+      if (m && !['true', 'false', 'nil'].includes(m[0])) {
+        const save = i; i = idRe.lastIndex; ws();
+        if (src[i] === '=') { i++; t[m[0]] = val(); continue; }
+        i = save;
+      }
+      t[arr++] = val();
+    }
+  }
+  const out = {};
+  for (;;) {
+    ws(); if (i >= n) break;
+    idRe.lastIndex = i; const m = idRe.exec(src); if (!m) break;
+    i = idRe.lastIndex; ws(); i++; out[m[0]] = val();
+  }
+  return out;
+};
+
+// ---------------------------------------------------------------- Midas compact stores (Data.lua 1.3.8+)
+const d36 = s => parseInt(s, 36);
+// intraday tail: "<base>|<dts>,<low>,<qty>[,w..];..." -> [[ts, low, qty], ...]
+function decodeTail(s) {
+  const out = []; let base = null, body = s;
+  const bar = s.indexOf('|');
+  if (bar > 0) { base = d36(s.slice(0, bar)); body = s.slice(bar + 1); }
+  let prev = 0;
+  for (const seg of body.split(';')) {
+    const p = seg.split(','); if (p.length < 3) continue;
+    const ts = (base != null ? base : prev) + (d36(p[0]) || 0);
+    out.push([ts, Math.max(1, d36(p[1]) || 1), d36(p[2]) || 0]); prev = ts;
+  }
+  return out;
+}
+// offer book: "<auctions>,<listed>,<p1>:<q1>:<n1>,<dp2>:<q2>:<n2>,..." -> [[price, units], ...]
+function decodeBook(s) {
+  const out = []; let p = 0; const parts = s.split(',');
+  for (let k = 2; k < parts.length; k++) {
+    const m = parts[k].split(':'); if (m.length < 3) continue;
+    p += d36(m[0]) || 0; out.push([p, d36(m[1]) || 0]);
+  }
+  return out;
+}
+MT.decodeTail = decodeTail; MT.decodeBook = decodeBook;
+
+// ---------------------------------------------------------------- catalog, tickers
+const CAT = MT.CAT = window.MIDAS_CATALOG || {};
+const SRC = MT.SRC = { drop: 'Mob drops', herb: 'Herbalism', mine: 'Mining', skin: 'Skinning', fish: 'Fishing', other: 'Other' };
+const ELEM = /Elemental|Essence|Heart of|Core of|Globe of|Breath of|Ichor|Living Essence|Righteous Orb|Guardian Stone|Blood of the Mountain|Fiery Core|Lava Core|Dark Rune|Demonic Rune|Powerful Mojo/;
+MT.sector = id => {
+  const c = CAT[id]; if (!c) return null;
+  if (c[1] === 'drop') return /Cloth|Felcloth/.test(c[0]) ? 'CLOTH' : ELEM.test(c[0]) ? 'ELEM' : /Meat|Egg|Clam/.test(c[0]) ? 'FOOD' : 'DROPS';
+  return { herb: 'HERB', mine: 'ORE', skin: 'LEATH', fish: 'FISH' }[c[1]];
+};
+MT.SECTORS = [['MIDAS', 'Composite'], ['CLOTH', 'Cloth'], ['HERB', 'Herbs'], ['ORE', 'Ore & gems'], ['LEATH', 'Leather'], ['ELEM', 'Elementals'], ['FISH', 'Fish'], ['DROPS', 'Mob drops']];
+
+function makeTickers(names) {
+  const used = {}, out = {};
+  const ids = Object.keys(names).sort((a, b) => (CAT[b] ? 1 : 0) - (CAT[a] ? 1 : 0) || a - b);
+  for (const id of ids) {
+    const w = String(names[id]).toUpperCase().replace(/[^A-Z0-9 ]/g, '').split(/\s+/).filter(x => x && !['OF', 'THE', 'A'].includes(x));
+    if (!w.length) continue;
+    let t = w.length === 1 ? w[0].slice(0, 4) : (w.slice(0, -1).map(x => x[0]).join('') + w[w.length - 1]).slice(0, 4);
+    let k = t, n = 2; while (used[k]) k = t.slice(0, 3) + n++;
+    used[k] = id; out[id] = k;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- model
+// API houses -> Midas scope names
+const HOUSES = { 110: ['PvP', 'Alliance'], 113: ['PvP', 'Horde'], 116: ['PvP', 'Blackwater'], 111: ['PvE', 'Alliance'], 114: ['PvE', 'Horde'], 117: ['PvE', 'Blackwater'] };
+
+MT.buildModel = function buildModel(files, api) {
+  const db = files.midas || {}, farm = files.farm || {};
+  const names = {};
+  Object.entries(CAT).forEach(([k, v]) => names[k] = v[0]);
+  Object.entries(db.names || {}).forEach(([k, v]) => names[k] = v);
+  Object.values((db.trade || {}).log || {}).forEach(e => { if (e && e.id && e.name) names[e.id] = e.name; });
+  Object.entries(farm.items || {}).forEach(([k, v]) => { if (v && v.n) names[k] = v.n; });
+
+  const scopes = {};
+  const scopeOf = name => scopes[name] || (scopes[name] = { name, items: {}, book: {}, nw: [], trades: [], hold: {}, api: false });
+
+  Object.entries(db.realms || {}).forEach(([scope, items]) => {
+    const S = scopeOf(scope);
+    const tails = ((db.intra2 || {})[scope]) || {};
+    Object.entries(items).forEach(([key, s]) => {
+      if (!/^\d+$/.test(key)) return;               // skip random-suffix gear keys
+      const daily = [];
+      Object.entries(s).forEach(([d, v]) => { if (v && v.low > 0) daily.push([+d, v.low, v.qty || 0, v.cur || v.low, v.ts || 0]); });
+      if (!daily.length) return;
+      daily.sort((a, b) => a[0] - b[0]);
+      const it = S.items[key] = { daily, pts: [] };
+      if (typeof tails[key] === 'string') it.pts = decodeTail(tails[key]);
+    });
+    const bk = ((db.book || {})[scope] || {}).items || {};
+    Object.entries(bk).forEach(([id, v]) => { if (typeof v === 'string') S.book[id] = decodeBook(v); });
+    S.nw = Object.values((db.nwi || {})[scope] || {}).filter(x => x && x.ts).sort((a, b) => a.ts - b.ts).map(x => ({ ts: x.ts, t: x.t, c: x.c || {} }));
+    S.trades = Object.values((db.trade || {}).log || {}).filter(e => e && e.realm === scope).sort((a, b) => b.ts - a.ts);
+  });
+
+  // holdings from every character in each scope
+  Object.entries(db.chars || {}).forEach(([ck, c]) => {
+    if (!c || !c.scope || !scopes[c.scope]) return;
+    const H = scopes[c.scope].hold;
+    const add = (id, q, where) => { if (!(q > 0)) return; const h = H[id] || (H[id] = { qty: 0, where: {} }); h.qty += q; h.where[where] = (h.where[where] || 0) + q; };
+    ['bags', 'bank', 'mail'].forEach(w => Object.entries(c[w] || {}).forEach(([id, q]) => add(id, +q, w)));
+    Object.entries(c.auctions || {}).forEach(([id, a]) => add(id, +(a && a.qty) || 0, 'AH'));
+  });
+
+  // Blizzard API data (hourly collector)
+  if (api && api.hourlyTs) {
+    (api.houses || []).forEach(h => {
+      const m = HOUSES[h]; if (!m) return;
+      const want = new RegExp('^Forever ' + (api.region || 'us').toUpperCase() + ' ' + m[0] + ' ' + m[1]);
+      const name = Object.keys(scopes).find(k => want.test(k)) || ('Forever ' + (api.region || 'us').toUpperCase() + ' ' + m[0] + ' ' + m[1]);
+      const S = scopeOf(name); S.api = { updated: api.updated, auctions: api.auctions };
+      const ts = api.hourlyTs;
+      Object.entries(api.hourly || {}).forEach(([id, arr]) => {
+        const it = S.items[id] || (S.items[id] = { daily: [], pts: [] });
+        arr.forEach(p => it.pts.push([ts[p[0]], p[1], p[2]]));
+      });
+      Object.entries(api.candles || {}).forEach(([id, days]) => {
+        const it = S.items[id] || (S.items[id] = { daily: [], pts: [] });
+        it.apiC = days;
+      });
+      Object.entries(api.book || {}).forEach(([id, flat]) => {
+        const b = []; for (let k = 0; k + 1 < flat.length; k += 2) b.push([flat[k], flat[k + 1]]); S.book[id] = b;
+      });
+    });
+  }
+
+  // finish every item: sorted points + daily candles
+  Object.values(scopes).forEach(S => {
+    let last = 0;
+    Object.values(S.items).forEach(it => {
+      it.pts.sort((a, b) => a[0] - b[0]);
+      it.candles = buildCandles(it);
+      const lc = it.candles[it.candles.length - 1]; if (lc && lc.d > last) last = lc.d;
+    });
+    S.last = last;
+  });
+  const profs = {};
+  Object.values(farm.chars || {}).forEach(c => Object.keys((c && c.profs) || {}).forEach(p => profs[p] = true));
+  return { names, tickers: makeTickers(names), scopes, profs, watch: Object.keys(db.watch || {}).filter(k => db.watch[k]), farmAlerts: farm.alerts || {}, loadedAt: Date.now() };
+};
+
+const DAY0 = new Date(2020, 0, 1).getTime();
+MT.dayOfTs = ts => { const d = new Date(ts * 1000); return Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - DAY0) / 864e5); };
+MT.dayDate = d => new Date(2020, 0, 1 + d);
+
+// daily OHLC of the lowest buyout: Midas daily rows, intraday tails, API hourly + API candles
+function buildCandles(it) {
+  const D = {};
+  const touch = (d, ts, p, q) => {
+    let c = D[d];
+    if (!c) { D[d] = { d, o: p, h: p, l: p, c: p, q, ot: ts, ct: ts }; return; }
+    if (ts < c.ot) { c.o = p; c.ot = ts; }
+    if (ts >= c.ct) { c.c = p; c.ct = ts; if (q) c.q = q; }
+    if (p > c.h) c.h = p; if (p < c.l) c.l = p;
+    if (!c.q && q) c.q = q;
+  };
+  it.daily.forEach(r => touch(r[0], r[4] || (r[0] * 86400 + 43200), r[3] || r[1], r[2]));
+  it.pts.forEach(p => touch(MT.dayOfTs(p[0]), p[0], p[1], p[2]));
+  if (it.apiC) Object.entries(it.apiC).forEach(([d, v]) => {
+    const c = D[d];
+    if (!c) D[d] = { d: +d, o: v[0], h: v[1], l: v[2], c: v[3], q: v[4], ot: 0, ct: 0 };
+    else { c.h = Math.max(c.h, v[1]); c.l = Math.min(c.l, v[2]); }
+  });
+  return Object.values(D).sort((a, b) => a.d - b.d);
+}
+
+// ---------------------------------------------------------------- analytics
+const clamp = MT.clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const median = MT.median = a => { const s = [...a].sort((x, y) => x - y); const n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0; };
+
+MT.analyze = function analyze(it, last, window = 14) {
+  const cs = it.candles.filter(c => c.d > last - window);
+  if (!cs.length) return null;
+  const lc = cs[cs.length - 1];
+  if (lc.d < last - 3) return null;
+  const lp = it.pts[it.pts.length - 1];
+  const cur = lp && MT.dayOfTs(lp[0]) >= lc.d ? lp[1] : lc.c;
+  const fair = median(cs.map(c => c.c));
+  const prevClose = cs.length >= 2 ? cs[cs.length - 2].c : lc.o;
+  const d1 = prevClose ? cur / prevClose - 1 : 0;
+  let slope = 0;
+  if (cs.length >= 3) {
+    const xs = cs.map(c => c.d), ys = cs.map(c => Math.log(c.c));
+    const mx = xs.reduce((a, b) => a + b) / xs.length, my = ys.reduce((a, b) => a + b) / ys.length;
+    let num = 0, den = 0; xs.forEach((x, k) => { num += (x - mx) * (ys[k] - my); den += (x - mx) ** 2; });
+    slope = den ? num / den : 0;
+  }
+  const qs = cs.filter(c => c.q > 0).map(c => c.q);
+  let supply = 0;
+  if (qs.length >= 2) { const base = qs.slice(0, -1).reduce((a, b) => a + b) / (qs.length - 1); supply = base ? qs[qs.length - 1] / base - 1 : 0; }
+  const qty = (lp && lp[2]) || (qs.length ? qs[qs.length - 1] : 0);
+  const avgQ = qs.length ? qs.reduce((a, b) => a + b) / qs.length : 0;
+  const conf = Math.min(1, cs.length / 7), vsFair = cur / fair - 1;
+  const score = cur * (1 + 3 * clamp(slope, -.15, .15)) * (1 + .6 * clamp(-supply, -.5, .5)) * (1 + .5 * clamp(vsFair, -.3, .3)) * (.5 + .5 * conf);
+  const heat = clamp(slope, -.15, .15) * 4 + clamp(-supply, -.5, .5) + clamp(d1, -.5, .5) * .5;
+  const all = it.candles;
+  return { cur, fair, prevClose, d1, slope, supply, qty, avgQ, days: cs.length, conf, vsFair, score, heat,
+    hi: Math.max(...all.map(c => c.h)), lo: Math.min(...all.map(c => c.l)), spark: cs.map(c => c.c) };
+};
+
+MT.signal = function signal(m) {
+  if (m.days < 3) return ['New data', 'mut'];
+  if (m.slope > .03 && m.supply < -.1) return ['Strong buy-side', 'up'];
+  if (m.slope > .02) return ['Rising', 'up'];
+  if (m.supply < -.25) return ['Supply drying up', 'info'];
+  if (m.slope < -.03 && m.supply > .25) return ['Flooded', 'dn'];
+  if (m.slope < -.02) return ['Falling', 'dn'];
+  if (m.vsFair > .15) return ['Above fair - sell now', 'warn'];
+  if (m.vsFair < -.15) return ['Below fair - hold', 'mut'];
+  return ['Steady', 'mut'];
+};
+
+// moving average over candle closes
+MT.sma = (cs, n) => cs.map((c, i) => i + 1 < n ? null : cs.slice(i + 1 - n, i + 1).reduce((a, x) => a + x.c, 0) / n);
+
+// chain-linked sector indices (base 100) over the last `span` days
+MT.indices = function indices(S, span = 30) {
+  const groups = {};
+  Object.keys(CAT).forEach(id => {
+    const it = S.items[id]; if (!it) return;
+    const sec = MT.sector(id); [sec, 'MIDAS'].forEach(g => (groups[g] = groups[g] || []).push(it));
+  });
+  const out = {};
+  Object.entries(groups).forEach(([g, items]) => {
+    const start = S.last - span;
+    const byDay = items.map(it => { const m = {}; it.candles.forEach(c => { if (c.d >= start) m[c.d] = c.c; }); return m; });
+    let v = 100; const ser = [];
+    for (let d = start; d <= S.last; d++) {
+      let sum = 0, n = 0;
+      byDay.forEach(m => { if (m[d] && m[d - 1]) { sum += Math.log(m[d] / m[d - 1]); n++; } else if (m[d] && !m[d - 1]) { /* carried */ } });
+      const has = byDay.some(m => m[d]);
+      if (!has) continue;
+      if (n) v *= Math.exp(sum / n);
+      ser.push([d, v]);
+    }
+    if (ser.length) {
+      const last = ser[ser.length - 1][1], prev = ser.length > 1 ? ser[ser.length - 2][1] : last;
+      out[g] = { v: last, chg: last / prev - 1, ser, n: items.length };
+    }
+  });
+  return out;
+};
+
+// flips: buy listings well under fair, relist at fair minus the 5% AH cut
+MT.flips = function flips(S, metrics, opt = {}) {
+  const cut = 0.05, minRoi = opt.minRoi ?? 0.12;
+  const out = [];
+  Object.entries(S.book).forEach(([id, levels]) => {
+    const m = metrics[id]; if (!m || m.days < 3 || !levels.length || m.fair < 100) return;
+    const sell = m.fair * (1 - cut);
+    const cap = Math.max(1, Math.round(m.avgQ * 0.25));     // don't buy more than ~a quarter of normal supply
+    let units = 0, cost = 0;
+    for (const [p, q] of levels) {
+      if (p * (1 + minRoi) > sell) break;
+      const take = Math.min(q, cap - units); if (take <= 0) break;
+      units += take; cost += take * p;
+    }
+    if (!units) return;
+    const profit = units * sell - cost;
+    out.push({ id: +id, units, cost, profit, roi: profit / cost, buyAt: levels[0][0], sellAt: m.fair, conf: m.conf });
+  });
+  return out.sort((a, b) => b.profit - a.profit);
+};
+
+// positions from holdings + your AH buy log
+MT.positions = function positions(S, metrics) {
+  const buys = {};
+  S.trades.forEach(t => { if (t.kind === 'bought' && t.count > 0 && t.gross > 0) { const b = buys[t.id] || (buys[t.id] = { u: 0, c: 0 }); b.u += t.count; b.c += t.gross; } });
+  const out = [];
+  Object.entries(S.hold).forEach(([id, h]) => {
+    const m = metrics[id]; if (!m) return;
+    const b = buys[id]; const avg = b ? b.c / b.u : null;
+    const value = h.qty * m.cur, net = value * 0.95;
+    out.push({ id: +id, qty: h.qty, where: h.where, avg, cost: avg != null ? avg * h.qty : null, value, net,
+      pnl: avg != null ? net - avg * h.qty : null, day: h.qty * (m.cur - m.prevClose), m });
+  });
+  return out.sort((a, b) => b.value - a.value);
+};
+})();

@@ -42,8 +42,16 @@ New-Item -ItemType Directory -Force -Path $appDir | Out-Null
 Copy-Item (Join-Path $root 'dashboard\*') $appDir -Recurse -Force
 Copy-Item (Join-Path $root 'installer\launcher.ps1') $home2 -Force
 Copy-Item (Join-Path $root 'installer\midas.ico') $home2 -Force
-Copy-Item (Join-Path $root 'installer\uninstall.ps1') $home2 -Force
-@{ wowPath = $wow } | ConvertTo-Json | Set-Content (Join-Path $home2 'config.json') -Encoding UTF8
+foreach ($f in @('uninstall.ps1', 'collector.ps1', 'api-setup.ps1', 'run_hidden.vbs')) { Copy-Item (Join-Path $root "installer\$f") $home2 -Force }
+Get-ChildItem $home2 -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
+# keep an existing API key on reinstall
+$cfgPath = Join-Path $home2 'config.json'
+$cfg = if (Test-Path $cfgPath) { Get-Content $cfgPath -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
+$cfg | Add-Member -Force -NotePropertyName wowPath -NotePropertyValue $wow
+foreach ($kv in @(@('region', 'us'), @('ruleset', 1), @('houses', @(113)))) {
+  if (-not ($cfg.PSObject.Properties.Name -contains $kv[0])) { $cfg | Add-Member -NotePropertyName $kv[0] -NotePropertyValue $kv[1] }
+}
+$cfg | ConvertTo-Json | Set-Content $cfgPath -Encoding UTF8
 Write-Host "  Installed dashboard to $home2" -ForegroundColor Green
 
 # 4. shortcuts
@@ -61,7 +69,23 @@ foreach ($t in $targets) {
   $s.Description = 'Midas Terminal - AH market dashboard'
   $s.Save()
 }
+$s = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Midas Terminal - API setup.lnk'))
+$s.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+$s.Arguments = "-NoProfile -ExecutionPolicy Bypass -NoExit -File `"$home2\api-setup.ps1`""
+$s.IconLocation = "$home2\midas.ico"; $s.WorkingDirectory = $home2; $s.Save()
 Write-Host '  Added "Midas Terminal" to your desktop and Start menu' -ForegroundColor Green
+
+# 5. hourly auto-tracking (optional)
+Write-Host ''
+if ($cfg.PSObject.Properties.Name -contains 'clientId') {
+  Write-Host '  Auto-tracking key already saved - keeping it.'
+  & (Join-Path $home2 'api-setup.ps1') -Schedule
+} else {
+  Write-Host '  Optional: hourly auto-tracking pulls your AH from Blizzard''s API so you don''t have to scan in game.'
+  $ans = Read-Host '  Set it up now? You need a free Battle.net developer key (Y/n)'
+  if ($ans -notmatch '^[nN]') { & (Join-Path $home2 'api-setup.ps1') }
+  else { Write-Host '  Skipped. Run "Midas Terminal - API setup" from the Start menu any time.' }
+}
 Write-Host ''
 Write-Host '  In game: scan at the AH with Midas, then type /farm. Log out or /reload to save scans for the dashboard.'
 Write-Host ''
