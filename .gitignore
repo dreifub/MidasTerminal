@@ -3,3 +3,4 @@ dashboard/api_data.js
 dashboard/item_names.js
 dashboard/status.js
 __pycache__/
+dashboard/hist/

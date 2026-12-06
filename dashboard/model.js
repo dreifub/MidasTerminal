@@ -170,11 +170,12 @@ MT.buildModel = function buildModel(files, api) {
       const want = new RegExp('^Forever ' + (api.region || 'us').toUpperCase() + ' ' + m[0] + ' ' + m[1]);
       const name = Object.keys(scopes).find(k => want.test(k)) || ('Forever ' + (api.region || 'us').toUpperCase() + ' ' + m[0] + ' ' + m[1]);
       const S = scopeOf(name); S.api = { updated: api.updated, auctions: api.auctions, snapshotAt: api.snapshotAt || api.updated, prevSnapshotAt: api.prevSnapshotAt || 0 };
+      S.prof = api.prof || {}; S.coverage = api.coverage || []; S.storage = api.storage || null; S.histBuckets = api.histBuckets || 0; S.tracked = api.tracked || 0;
       S.tape = (api.tape || []).map(t => ({ ts: t[0], id: t[1], units: t[2], value: t[3] })).sort((a, b) => b.ts - a.ts);
       const ts = api.hourlyTs;
       Object.entries(api.hourly || {}).forEach(([id, arr]) => {
         const it = S.items[id] || (S.items[id] = { daily: [], pts: [] });
-        it.apiPts = arr.map(p => [ts[p[0]], p[1], p[2]]); it.apiPts.forEach(p => it.pts.push(p));
+        it.apiPts = arr.map(p => [ts[p[0]], p[1], p[2], p[3] || p[1], p[4] || 0]); it.apiPts.forEach(p => it.pts.push(p));   // [ts, low, units, market value, sold]
       });
       Object.entries(api.candles || {}).forEach(([id, days]) => {
         const it = S.items[id] || (S.items[id] = { daily: [], pts: [] });
@@ -240,9 +241,31 @@ function buildCandles(it) {
     if (!c) D[d] = { d: +d, o: v[0], h: v[1], l: v[2], c: v[3], q: v[4], ot: 0, ct: 0 };
     else { c.h = Math.max(c.h, v[1]); c.l = Math.min(c.l, v[2]); }
     if (v.length >= 7 && v[5] > 0) { D[d].sold = v[5]; D[d].soldVal = v[6]; }
+    if (v.length >= 8 && v[7] > 0) D[d].mv = v[7];
+    if (it.weekly && it.weekly[d]) D[d].wk = true;   // older history rolled up into weekly candles
   });
   return Object.values(D).sort((a, b) => a.d - b.d);
 }
+
+MT.buildCandles = buildCandles;
+// long-term history from the collector's hist/bNN.js files (loaded when an item is opened)
+MT.histBucket = (S, id) => S && S.histBuckets ? (+id) % S.histBuckets : -1;
+MT.mergeHist = function mergeHist(S, b) {
+  const H = (window.MT_HIST || {})[b]; if (!H || !S) return [];
+  const ids = new Set([...Object.keys(H.d || {}), ...Object.keys(H.w || {}), ...Object.keys(H.h || {})]);
+  ids.forEach(id => {
+    const it = S.items[id] || (S.items[id] = { daily: [], pts: [] });
+    if (it.histB === b) return; it.histB = b;
+    const C = it.apiC || (it.apiC = {});
+    Object.entries((H.d || {})[id] || {}).forEach(([d, v]) => { if (!C[d]) C[d] = v; });
+    Object.entries((H.w || {})[id] || {}).forEach(([d, v]) => { if (!C[d]) { C[d] = v; (it.weekly = it.weekly || {})[d] = true; } });
+    const have = new Set(it.pts.map(p => p[0]));
+    ((H.h || {})[id] || []).forEach(r => { if (!have.has(r[0])) it.pts.push([r[0], r[1], r[2], r[3], r[4]]); });
+    it.pts.sort((a, c) => a[0] - c[0]);
+    it.candles = buildCandles(it);
+  });
+  return [...ids];
+};
 
 // ---------------------------------------------------------------- analytics
 const clamp = MT.clamp = (v, a, b) => Math.max(a, Math.min(b, v));

@@ -3,6 +3,21 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v1.3.0 - 2026-12-06
+
+### Proper long-term market tracking (no database, plain files)
+- **Real sales tracking.** Every AH listing has an ID. The collector now remembers them between hourly snapshots: a listing that disappears while it still had time left (or a stack that shrinks) is counted as sold, and one that disappears in its last 30 minutes is treated as expired and ignored. This replaces the old guess based on the order book. It feeds **Est. sold 24h**, **VWAP**, the **Time & sales** tape and the volume bars. Cancelled listings still look like sales, so it's an estimate, but a much better one.
+- **Market value (cheapest 15%)**: the average price to buy the cheapest 15% of what's listed, shown in the Summary panel and stored with every hourly point and daily candle. Unlike the lowest price, one troll listing can't move it.
+- **Best time to buy and sell.** For trade goods, reagents and consumables, the collector builds a weekday x hour profile of price (vs. the item's own recent average) and sales. The Summary panel shows the cheapest and priciest hour and weekday, the hour it sells most, and a 24-hour price bar chart. It starts showing after about a day of data.
+- **Long-term history that stays small.** Tiered like a real market-data feed:
+  - trade goods, reagents and consumables (anything stackable): hourly for 14 days, daily for 400 days, then weekly (3 years)
+  - one-off gear: hourly for 24 hours, daily for 14 days, then weekly (1 year)
+  Older history lives in 64 small files the dashboard loads **only when you open an item**, so startup stays fast no matter how long you've been collecting. Tested with a simulated 47 days of snapshots on a real-size AH (259,000 auctions, 7,100 items): about **25 MB after two months** and about **50-55 MB after a year**, and the dashboard's startup file stays around **5-6 MB** (it was heading for 50 MB).
+- **Coverage monitor** on the Logs tab: hourly snapshots captured in the last 24 h, 7 days and 30 days, and a list of missed hours. Blizzard keeps no history, so a missed hour is gone for good.
+- **Storage cap**: `"maxStorageMB"` in `config.json` (default 100). Over the cap, hourly detail is trimmed from 14 to 7 days. Current size is on the Logs tab.
+- **Fixed:** the collector could drop a saved list that held exactly one entry (PowerShell unwrapping it), which could lose the first entry of the sales tape.
+- Existing data carries over automatically: on the first run, candles older than 35 days and past hourly points move into the new history files.
+
 ## v1.2.3 - 2026-12-06
 
 ### Fixed - table sorting

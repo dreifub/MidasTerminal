@@ -65,6 +65,26 @@ The default is the **US PvP ruleset, Horde** auction house. If you play somewher
 
 EU players: set `region` to `eu`. These house numbers come from the community, not from Blizzard docs, so after changing them run **Midas Terminal - API setup** again and compare the test prices with your AH.
 
+## Running it 24/7 and how much space it uses
+
+Blizzard keeps no auction history, so **every hour the collector misses is gone for good**. For complete data:
+
+- Keep the PC **awake** (Settings > System > Power > Sleep: *Never* when plugged in) and **signed in** (a locked screen is fine). After a Windows restart, the collector starts again once you sign in.
+- The dashboard's **Logs** tab shows how many hourly snapshots were captured in the last 24 hours, 7 days and 30 days, and lists any missed hours.
+
+What's kept, all under `%LOCALAPPDATA%\MidasTerminal`:
+
+| Data | Kept for |
+|---|---|
+| Hourly prices, sales and market value of trade goods, reagents and consumables | 14 days (the hour/weekday patterns are kept for good) |
+| Hourly prices of one-off gear | 24 hours |
+| Daily candles of trade goods, reagents and consumables | 400 days, then weekly |
+| Daily candles of one-off gear | 14 days, then weekly |
+| Weekly candles | 3 years for trade goods, 1 year for gear |
+| Best time to buy/sell (weekday x hour profile) | always, updated every hour |
+
+Expect roughly **25 MB after two months** and **50-55 MB after a year**. There's a hard cap: add `"maxStorageMB": 100` (or any number) to `config.json`. If the data goes over the cap, the collector keeps less hourly detail (7 days instead of 14). The Logs tab shows the current size.
+
 ## Troubleshooting
 
 | Message or symptom | Fix |

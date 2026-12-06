@@ -163,7 +163,24 @@ function renderWL() {
 }
 
 // ---------------------------------------------------------------- quote header, tools, stats
+// long-term history: hist/bNN.js written by the collector once a day, loaded only for items you open
+const histState = {};
+function refreshMetrics(ids) { ids.forEach(id => { const it = S.items[id]; if (!it) return; const m = MT.analyze(it, S.last); if (m) { m.id = +id; metrics[id] = m; } }); }
+function ensureHist(id) {
+  const b = MT.histBucket(S, id); if (b < 0) return;
+  const today = MT.dayOfTs(Date.now() / 1000);
+  if (histState.day !== today) { Object.keys(histState).forEach(k => delete histState[k]); histState.day = today; window.MT_HIST = {}; }   // files are rewritten at local midnight
+  if (histState[b] === 'done') { const it = S.items[id]; if (it && it.histB !== b) refreshMetrics(MT.mergeHist(S, b)); return; }
+  if (histState[b]) return;
+  histState[b] = 'loading';
+  const sc = document.createElement('script'); sc.src = 'hist/b' + String(b).padStart(2, '0') + '.js?d=' + today;
+  sc.onload = () => { histState[b] = 'done'; sc.remove(); const ids = MT.mergeHist(S, b); refreshMetrics(ids);
+    if (ids.map(Number).includes(+sel) && view === 'trade') renderQuote(); else if (view === 'charts' && ids.map(Number).some(i => slots.includes(i))) renderCharts(); };
+  sc.onerror = () => { histState[b] = 'none'; sc.remove(); };   // no history file yet
+  document.head.appendChild(sc);
+}
 function renderQuote() {
+  ensureHist(sel);
   const m = metrics[sel]; if (!m) return;
   store.set('sel', sel);
   const [sig, sc] = MT.signal(m), it = S.items[sel], lc = it.candles[it.candles.length - 1];
@@ -330,6 +347,46 @@ function renderRight() {
   $('#l2age').textContent = '';
   if (rtab === 'sum') renderSummary(); else if (rtab === 'l2') renderL2(); else renderTicket();
 }
+// data coverage (missed hours) and storage, from the collector's snapshot times
+function coverageHtml() {
+  const cv = (S && S.coverage) || [], st = S && S.storage;
+  if (!cv.length) return '';
+  const now = Date.now() / 1000, gaps = [];
+  for (let i = 1; i < cv.length; i++) { const d = cv[i] - cv[i - 1]; if (d > 100 * 60) gaps.push([cv[i - 1], cv[i], Math.round(d / 3600) - 1]); }
+  const last = cv[cv.length - 1]; if (now - last > 100 * 60) gaps.push([last, now, Math.round((now - last) / 3600) - 1, true]);
+  const win = h => { const from = now - h * 3600, got = cv.filter(t => t >= from).length, miss = gaps.reduce((a, g) => a + (g[1] > from ? Math.max(0, Math.round((Math.min(g[1], now) - Math.max(g[0], from)) / 3600) - (g[0] >= from ? 1 : 0)) : 0), 0);
+    const tot = got + miss; return tot ? `<b class="${miss ? (got / tot > .95 ? 'warn' : 'dn') : 'up'}">${got}/${tot}</b> <span class="mut">(${(100 * got / tot).toFixed(0)}%)</span>` : '<span class="mut">-</span>'; };
+  const fmt = t => new Date(t * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const gl = gaps.filter(g => g[2] > 0).slice(-6).reverse().map(g => `<li>${fmt(g[0])} &rarr; ${g[3] ? 'now' : fmt(g[1])}: <b>${g[2]}</b> hour${g[2] > 1 ? 's' : ''} missed${g[3] ? ' (collector not running?)' : ''}</li>`).join('');
+  const mb = b => (b / 1048576).toFixed(1) + ' MB';
+  return `<div class="covbox"><div><span class="mut">Snapshots captured</span> 24h ${win(24)} &middot; 7 days ${win(168)} &middot; 30 days ${win(720)} &middot; <span class="mut">since ${fmt(cv[0])}</span></div>
+    ${st ? `<div><span class="mut">Storage</span> <b>${mb(st.bytes)}</b> of ${st.capMB} MB cap &middot; hourly detail kept ${st.hDays} days for ${(S.tracked || 0).toLocaleString()} tracked items <span class="mut" title="Set maxStorageMB in %LOCALAPPDATA%\\MidasTerminal\\config.json">(cap: maxStorageMB in config.json)</span></div>` : ''}
+    ${gl ? `<ul class="gaps">${gl}</ul>` : '<div class="up">No missed hours. &#10003;</div>'}
+    <div class="hint">Blizzard keeps no history, so a missed hour is gone for good. Keep the PC awake and signed in (a locked screen is fine).</div></div>`;
+}
+// best time to buy / sell from the collector's weekday x hour profile (your PC's local time)
+const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const hr = h => (h % 12 || 12) + (h < 12 ? ' AM' : ' PM');
+function bestTime() {
+  const P = (S.prof || {})[sel];
+  if (!P) return `<div class="ksh">BEST TIME</div><div class="hint" style="padding:2px 10px 6px">${S.api ? 'Builds up after about a day of hourly data for stackable items (trade goods, reagents, consumables).' : 'Needs auto-tracking (Battle.net API key).'}</div>`;
+  const n = P[0], H = P.slice(1, 25), W = P.slice(25, 32), SL = P.slice(32, 56);
+  const idx = (a, f) => a.reduce((bi, v, i) => (v > 0 && (bi < 0 || f(v, a[bi]))) ? i : bi, -1);
+  const lo = idx(H, (a, b) => a < b), hi = idx(H, (a, b) => a > b), wlo = idx(W, (a, b) => a < b), whi = idx(W, (a, b) => a > b), sh = idx(SL, (a, b) => a > b);
+  const dv = v => { const x = v / 10 - 100; return `<span class="${x <= 0 ? 'up' : 'dn'}">${x > 0 ? '+' : ''}${x.toFixed(1)}%</span>`; };
+  const row = (l, v, t) => `<span${t ? ` title="${esc(t)}"` : ''}>${l}</span><b>${v}</b>`;
+  const mx = Math.max(...H.filter(v => v > 0)), mn = Math.min(...H.filter(v => v > 0)), span = Math.max(1, mx - mn);
+  const bars = H.map((v, h) => `<i title="${hr(h)}: ${v ? (v / 10 - 100).toFixed(1) + '% vs average' : 'no data'}" style="height:${v ? 4 + 20 * (v - mn) / span : 1}px;background:${h === lo ? 'var(--up)' : h === hi ? 'var(--dn)' : 'var(--ln2,var(--ln))'}"></i>`).join('');
+  const head = `<div class="ksh">BEST TIME <span class="mut" style="font-weight:400">&middot; ${n} hourly samples, your local time</span></div>`;
+  const flat = mx - mn < 5 && (Math.max(...W.filter(v => v > 0)) - Math.min(...W.filter(v => v > 0))) < 5;
+  if (flat) return head + `<div class="hint" style="padding:2px 10px 6px">No clear pattern yet: prices don't move more than 0.5% by hour or weekday so far.</div>`;
+  return head + `<div class="ks">
+    ${lo >= 0 ? row('Cheapest hour', `${hr(lo)} ${dv(H[lo])}`, 'Hour of day when the market value is lowest compared with its own recent average - a good time to buy') : ''}
+    ${hi >= 0 ? row('Priciest hour', `${hr(hi)} ${dv(H[hi])}`, 'Hour of day when prices are highest - a good time to list') : ''}
+    ${wlo >= 0 ? row('Cheapest day', `${DOW[wlo]} ${dv(W[wlo])}`) : ''}${whi >= 0 ? row('Priciest day', `${DOW[whi]} ${dv(W[whi])}`) : ''}
+    ${sh >= 0 && SL[sh] > 0 ? row('Sells most at', `${hr(sh)} <span class="mut">(~${(SL[sh] / 10).toFixed(1)}/hr)</span>`, 'Hour of day with the most estimated sales') : ''}
+  </div><div class="hbars" title="Price by hour of day (midnight to 11 PM): green = cheapest, red = priciest">${bars}</div>`;
+}
 function renderSummary() {
   const k = KS, m = metrics[sel]; if (!k) return;
   const na = (v, f) => v == null || !isFinite(v) ? '<span class="mut">n/a</span>' : f(v);
@@ -337,6 +394,7 @@ function renderSummary() {
   const row = (l, v, t) => `<span${t ? ` title="${esc(t)}"` : ''}>${l}</span><b>${v}</b>`;
   const mt = k.meta, c = CAT[sel];
   const gpos = MT.clamp((k.score + 1) / 2, 0, 1) * 100;
+  const ap = (S.items[sel] || {}).apiPts || [], mvNow = ap.length ? ap[ap.length - 1][3] : null;
   $('#rsum').innerHTML = `
     <div class="ksh">KEY STATISTICS</div><div class="ks">
       ${row('Last', money(m.cur))}${row('Previous close', money(k.prevClose))}${row('Open', money(k.open))}
@@ -347,10 +405,12 @@ function renderSummary() {
       ${row('Premium over vendor', k.vendor ? pct(m.cur / k.vendor - 1) : '<span class="mut">n/a</span>')}
       ${row('Volume (listed now)', m.qty.toLocaleString())}${row('Avg volume (10d)', na(k.avgVol10, v => Math.round(v).toLocaleString()))}
       ${row('Listed value', money(k.listedValue), 'Units listed x price - the AH version of market cap')}
-      ${row('Est. sold 24h', na(k.cleared, v => v.toLocaleString()), 'Units that left the AH between snapshots at or below the lowest ask: mostly sales (also cancels/expiries)')}
+      ${row('Est. sold 24h', na(k.cleared, v => v.toLocaleString()), 'Listings that disappeared between hourly snapshots while they still had time left, or stacks that shrank: almost always sales (a seller cancelling looks the same). Listings that ran out of time are not counted.')}
       ${row('VWAP 24h (est.)', na(k.vwap, money), 'Average price of the estimated sales')}
       ${row('Days of supply', na(k.daysSupply, v => v.toFixed(1)))}
+      ${row('Market value (cheapest 15%)', mvNow ? money(mvNow) : '<span class="mut">n/a</span>', 'Average price to buy the cheapest 15% of what is listed. One odd cheap or overpriced listing cannot move it, unlike the lowest price.')}
     </div>
+    ${bestTime()}
     <div class="ksh">VALUATION</div><div class="ks">
       ${row('Fair value (14d median)', money(k.fair))}${row('Upside to fair', pct(k.upside))}${row('Trend / day', pct(m.slope))}${row('Supply vs average', pct(m.supply, true))}
     </div>
@@ -530,6 +590,7 @@ function renderBottom0() {
     el.innerHTML = `<div class="bar"><b>Last collector run:</b> ${lr ? `${new Date(lr.ts * 1000).toLocaleString()} &middot; ${lr.ok ? '<span class="up">OK</span>' : '<span class="dn">FAILED</span> &middot; ' + esc(lr.msg || '')}${lr.ok ? ` &middot; ${(lr.auctions || 0).toLocaleString()} auctions, ${(lr.items || 0).toLocaleString()} items, ${lr.seconds}s` : ''} &middot; v${esc(lr.version || '?')}` : '<span class="mut">none yet (auto-tracking off, or the collector has not run)</span>'}
       <span style="flex:1"></span><a class="btn" target="_blank" rel="noopener" href="${esc(reportUrl(''))}" title="Opens a pre-filled GitHub issue for the developer. You review it and click Submit (needs a GitHub account). Your username is masked in file paths; your API secret is never in the log.">Report to developer</a>
       <button class="btn2" data-act="copylog">Copy log</button><button class="btn2" data-act="clearjs">Clear dashboard errors</button></div>
+      ${coverageHtml()}
       <table class="t"><thead><tr><th>Time</th><th class="l">Source</th><th class="l">Error</th><th class="l">How to fix</th></tr></thead><tbody>
       ${errs.map(e => `<tr><td class="mut">${new Date(e.ts * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</td><td class="l">${esc(e.src)}</td><td class="l" style="white-space:normal">${esc(mask(e.msg))}</td><td class="l mut" style="white-space:normal">${esc(e.hint || '')}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">No errors logged. &#10003;</td></tr>'}</tbody></table>
       <p class="hint">Collector, launcher and installer errors come from <code>%LOCALAPPDATA%\\MidasTerminal\\errors.log</code>. Dashboard errors are kept in this browser.</p>`;
@@ -646,6 +707,7 @@ function renderCharts() {
   const fill = [sel, ...(wls.lists[wls.active] || []), ...Object.values(metrics).filter(MT.inU).sort((a, b) => b.qty * b.cur - a.qty * a.cur).map(m => m.id)].filter(id => metrics[id]);
   for (let i = 0; i < 4; i++) if (!slots[i] || !metrics[slots[i]]) slots[i] = fill.find(id => !slots.includes(id)) || fill[0];
   store.set('slots', slots);
+  slots.forEach(id => id && ensureHist(id));
   el.innerHTML = slots.map((id, i) => { const m = metrics[id]; return `<div class="cslot ${i === activeSlot ? 'on' : ''}" data-slot="${i}"><div class="ch"><b>${esc(tickOf(id))}</b><span class="mut">${esc(nameOf(id))}</span><span>${money(m.cur)}</span>${pct(m.d1)}<span style="flex:1"></span>${['1D', '3D', '1W', '1M', '3M', 'All'].map(t => `<button class="tab ${slotTf[i] === t ? 'on' : ''}" data-stf="${i}:${t}">${t}</button>`).join('')}<button class="tab" data-open="${id}" title="Open in Trade">&#8599;</button></div><div class="cv"><canvas></canvas></div></div>`; }).join('');
   el.querySelectorAll('.cslot').forEach((d, i) => drawChartOn(d.querySelector('canvas'), slots[i], { tf: slotTf[i], ctype, ov: { ma7: true, fair: true } }));
 }

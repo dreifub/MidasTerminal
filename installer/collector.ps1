@@ -135,9 +135,9 @@ $day = ([datetime]::Now.Date - [datetime]'2020-01-01').Days       # Midas day in
 # Blizzard publishes a new auction snapshot about once an hour. The task runs every 5 minutes:
 # no network at all until a snapshot is due, then a conditional request that only downloads when it changed.
 $statePath = Join-Path $dataDir 'state.json'
-$state = [ordered]@{ lastMod = [long]0; lastPull = [long]0; lastCheck = [long]0; checks = [long]0 }
+$state = [ordered]@{ lastMod = [long]0; lastPull = [long]0; lastCheck = [long]0; checks = [long]0; lastRoll = [long]0; histTs = [long]0; hDays = [long]14 }
 if (Test-Path $statePath) {
-  try { $st = Get-Content $statePath -Raw | ConvertFrom-Json; foreach ($k in @('lastMod', 'lastPull', 'lastCheck', 'checks')) { if ($null -ne $st.$k) { $state[$k] = [long]$st.$k } } } catch { }
+  try { $st = Get-Content $statePath -Raw | ConvertFrom-Json; foreach ($k in @('lastMod', 'lastPull', 'lastCheck', 'checks', 'lastRoll', 'histTs', 'hDays')) { if ($null -ne $st.$k) { $state[$k] = [long]$st.$k } } } catch { }
 }
 function Save-State { try { [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false))) } catch { } }
 if (-not $Test -and $state.lastMod -gt 0 -and ($now - $state.lastMod) -lt 50 * 60) {
@@ -152,6 +152,10 @@ $low = New-Object 'System.Collections.Generic.Dictionary[int,long]'
 $qty = New-Object 'System.Collections.Generic.Dictionary[int,long]'
 $cnt = New-Object 'System.Collections.Generic.Dictionary[int,int]'
 $lad = New-Object 'System.Collections.Generic.Dictionary[int,object]'
+# every listing by its auction ID: [item, units, unit price, time-left code] - used to spot real sales
+$lst = New-Object 'System.Collections.Generic.Dictionary[long,long[]]'
+$stack = New-Object 'System.Collections.Generic.HashSet[int]'      # stackable / commodity items (tracked hourly)
+$TLCODE = @{ SHORT = 0; MEDIUM = 1; LONG = 2; VERY_LONG = 3 }
 $total = 0
 function Add-Listing([int]$id, [long]$unit, [long]$q) {
   if ($unit -le 0 -or $q -le 0) { return }
@@ -183,6 +187,7 @@ foreach ($house in $cfg.houses) {
     }
     if ($null -eq $res) { continue }
     if (-not $res.ContainsKey('auctions') -or $null -eq $res['auctions']) { continue }
+    $isCom = $kind -ne ''
     foreach ($a in $res['auctions']) {
       $item = $a['item']; if ($null -eq $item) { continue }
       $id = [int]$item['id']
@@ -191,11 +196,29 @@ foreach ($house in $cfg.houses) {
       elseif ($a.ContainsKey('buyout') -and $q -gt 0) { $unit = [long][math]::Round([double]$a['buyout'] / $q) }
       else { continue }   # bid-only
       Add-Listing $id $unit $q
+      if ($isCom -or $q -gt 1) { [void]$stack.Add($id) }
+      if ($a.ContainsKey('id')) {
+        $tl = 3; $tk = [string]$a['time_left']; if ($TLCODE.ContainsKey($tk)) { $tl = $TLCODE[$tk] }
+        $e = New-Object 'long[]' 4; $e[0] = $id; $e[1] = $q; $e[2] = $unit; $e[3] = $tl
+        $aid = [long]$a['id']; if ($isCom) { $aid = -$aid }   # commodity IDs kept apart from item-auction IDs
+        $lst[$aid] = $e
+      }
       $total++
     }
   }
 }
 if ($total -eq 0) { Fail 'API returned no auctions - nothing saved' 3 }
+
+# market value: average price of the cheapest 15% of units (at least 1) - one troll listing can't move it
+$mv = New-Object 'System.Collections.Generic.Dictionary[int,long]'
+foreach ($id in $lad.Keys) {
+  $need = [math]::Max([long]1, [long][math]::Ceiling($qty[$id] * 0.15)); $got = [long]0; $cost = [double]0
+  foreach ($kv in $lad[$id].GetEnumerator()) {
+    $take = [math]::Min([long]$kv.Value, $need - $got); $got += $take; $cost += [double]$take * $kv.Key
+    if ($got -ge $need) { break }
+  }
+  $mv[$id] = [long][math]::Round($cost / [math]::Max(1, $got))
+}
 
 # ---- history store ---------------------------------------------------------------
 # JSON is written by hand: JavaScriptSerializer.Serialize trips over PowerShell's hidden
@@ -203,16 +226,62 @@ if ($total -eq 0) { Fail 'API returned no auctions - nothing saved' 3 }
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 function Load-Json($name) {
   $p = Join-Path $dataDir $name
-  if (Test-Path $p) { try { return $ser.DeserializeObject([IO.File]::ReadAllText($p)) } catch { Log "Could not read $name, starting fresh" } }
+  if (Test-Path $p) { try { return ,$ser.DeserializeObject([IO.File]::ReadAllText($p)) } catch { Log "Could not read $name, starting fresh" } }   # the comma stops PowerShell unwrapping a 1-item list
   return $null
 }
 function Save-Text($path, [string]$text) {
   [IO.File]::WriteAllText("$path.tmp", $text, $utf8)
   Move-Item -Force "$path.tmp" $path
 }
+function Save-Gz($path, [string]$text) {
+  $fs = [IO.File]::Create("$path.tmp")
+  try { $gz = New-Object IO.Compression.GZipStream($fs, [IO.Compression.CompressionMode]::Compress); $b = $utf8.GetBytes($text); $gz.Write($b, 0, $b.Length); $gz.Close() } finally { $fs.Close() }
+  Move-Item -Force "$path.tmp" $path
+}
+function Read-Gz($path) {
+  $fs = [IO.File]::OpenRead($path)
+  try { $gz = New-Object IO.Compression.GZipStream($fs, [IO.Compression.CompressionMode]::Decompress); $sr = New-Object IO.StreamReader($gz, $utf8); return $sr.ReadToEnd() } finally { $fs.Close() }
+}
 function JStr($v) { if ($null -eq $v) { 'null' } else { $ser.Serialize([string]$v) } }
 
-# hourly snapshots, last 72 hours: { "snaps": [ { "ts": N, "d": { "id": [low, units, auctions] } } ] }
+# items tracked hourly long-term: anything stackable or a commodity, ever seen (grows, never shrinks)
+$trackPath = Join-Path $dataDir 'tracked.txt'
+if (Test-Path $trackPath) { foreach ($x in ([IO.File]::ReadAllText($trackPath)).Split(',')) { if ($x) { [void]$stack.Add([int]$x) } } }
+Save-Text $trackPath ((@($stack) | Sort-Object) -join ',')
+
+# ---- estimated sales from listing IDs ------------------------------------------------
+# A listing that disappears while it still had hours left was almost certainly bought
+# (a seller cancelling looks the same, so this is still an estimate). One that disappears
+# in its last 30 minutes most likely expired, so it isn't counted. Listings that shrink
+# (part of a stack bought) count the units that went.
+$sold = New-Object 'System.Collections.Generic.Dictionary[int,object]'
+$prevAt = [long]0
+$lstPath = Join-Path $dataDir 'listings.gz'
+if (-not $partial -and (Test-Path $lstPath) -and $state.lastPull -gt 0 -and ($now - $state.lastPull) -lt 6 * 3600) {
+  try {
+    $lines = (Read-Gz $lstPath).Split("`n")
+    $prevAt = [long]$lines[0]
+    for ($li = 1; $li -lt $lines.Length; $li++) {
+      $ln = $lines[$li]; if ($ln.Length -lt 3) { continue }
+      $f = $ln.Split(' '); $aid = [long]$f[0]; $id = [int]$f[1]; $q = [long]$f[2]; $unit = [long]$f[3]; $tl = [int]$f[4]
+      $gone = [long]0; $cur = $null
+      if ($lst.TryGetValue($aid, [ref]$cur)) { if ($cur[1] -lt $q) { $gone = $q - $cur[1] } }
+      elseif ($tl -ge 2) { $gone = $q }
+      elseif ($tl -eq 1 -and $mv.ContainsKey($id) -and $unit -le $mv[$id] * 1.1) { $gone = $q }   # 30 min-2 h left and priced to sell
+      if ($gone -gt 0) {
+        $e = $null; if (-not $sold.TryGetValue($id, [ref]$e)) { $e = New-Object 'long[]' 2; $sold[$id] = $e }
+        $e[0] += $gone; $e[1] += $gone * $unit
+      }
+    }
+  } catch { Log ('Could not compare listings: ' + $_.Exception.Message) }
+}
+if (-not $partial) {
+  $sb = New-Object System.Text.StringBuilder; [void]$sb.Append([string][long]$snapAt)
+  foreach ($kv in $lst.GetEnumerator()) { $v = $kv.Value; [void]$sb.Append("`n").Append([string]$kv.Key).Append(' ').Append([string]$v[0]).Append(' ').Append([string]$v[1]).Append(' ').Append([string]$v[2]).Append(' ').Append([string]$v[3]) }
+  Save-Gz $lstPath $sb.ToString()
+}
+
+# hourly snapshots, last 48 hours: { "snaps": [ { "ts": N, "d": { "id": [low, units, auctions, market value, sold] } } ] }
 $snaps = New-Object System.Collections.ArrayList
 $hourly = Load-Json 'hourly.json'
 $dropped = 0
@@ -220,18 +289,19 @@ if ($hourly -is [System.Collections.IDictionary] -and $hourly.ContainsKey('snaps
   foreach ($s in @($hourly['snaps'])) {
     try {
       if (-not ($s -is [System.Collections.IDictionary]) -or -not ($s['d'] -is [System.Collections.IDictionary])) { throw 'bad snapshot' }
-      if ($now - [long]$s['ts'] -gt 72 * 3600) { continue }
+      if ($now - [long]$s['ts'] -gt 48 * 3600) { continue }
+      $gearToo = ($now - [long]$s['ts']) -le 24 * 3600     # one-off gear keeps 24 h of hourly points, tracked items 48 h (older hours are in the history files)
       $ok = New-Object 'System.Collections.Generic.Dictionary[string,object]'
-      foreach ($kv in $s['d'].GetEnumerator()) { try { $v = $kv.Value; if (-not ($v -is [array]) -or $v.Count -lt 3) { throw 'bad' }; $a = New-Object 'long[]' 3; $a[0] = [long]$v[0]; $a[1] = [long]$v[1]; $a[2] = [long]$v[2]; $ok[[string]$kv.Key] = $a } catch { $dropped++ } }
+      foreach ($kv in $s['d'].GetEnumerator()) { if (-not $gearToo -and -not $stack.Contains([int]$kv.Key)) { continue }; try { $v = $kv.Value; if (-not ($v -is [array]) -or $v.Count -lt 3) { throw 'bad' }; $a = New-Object 'long[]' 5; $a[0] = [long]$v[0]; $a[1] = [long]$v[1]; $a[2] = [long]$v[2]; if ($v.Count -ge 5) { $a[3] = [long]$v[3]; $a[4] = [long]$v[4] } else { $a[3] = $a[0] }; $ok[[string]$kv.Key] = $a } catch { $dropped++ } }
       $c2 = New-Object 'System.Collections.Generic.Dictionary[string,object]'; $c2['ts'] = [long]$s['ts']; $c2['d'] = $ok
       [void]$snaps.Add($c2)
     } catch { $dropped++ }
   }
 }
 $d = New-Object 'System.Collections.Generic.Dictionary[string,object]'
-foreach ($id in $low.Keys) { $a = New-Object 'long[]' 3; $a[0] = $low[$id]; $a[1] = $qty[$id]; $a[2] = $cnt[$id]; $d[[string]$id] = $a }
+foreach ($id in $low.Keys) { $a = New-Object 'long[]' 5; $a[0] = $low[$id]; $a[1] = $qty[$id]; $a[2] = $cnt[$id]; $a[3] = $mv[$id]; if ($sold.ContainsKey($id)) { $a[4] = $sold[$id][0] }; $d[[string]$id] = $a }
 $snap = New-Object 'System.Collections.Generic.Dictionary[string,object]'
-$snap['ts'] = [long]$now; $snap['d'] = $d
+$snap['ts'] = [long]$snapAt; $snap['d'] = $d
 [void]$snaps.Add($snap)
 $sb = New-Object System.Text.StringBuilder
 [void]$sb.Append('{"snaps":[')
@@ -243,82 +313,211 @@ foreach ($s in $snaps) {
   foreach ($kv in $s['d'].GetEnumerator()) {
     if (-not $f2) { [void]$sb.Append(',') }; $f2 = $false
     $v = $kv.Value
-    [void]$sb.Append('"').Append($kv.Key).Append('":[').Append([string][long]$v[0]).Append(',').Append([string][long]$v[1]).Append(',').Append([string][long]$v[2]).Append(']')
+    [void]$sb.Append('"').Append($kv.Key).Append('":[').Append([string]$v[0]).Append(',').Append([string]$v[1]).Append(',').Append([string]$v[2]).Append(',').Append([string]$v[3]).Append(',').Append([string]$v[4]).Append(']')
   }
   [void]$sb.Append('}}')
 }
 [void]$sb.Append(']}')
 Save-Text (Join-Path $dataDir 'hourly.json') $sb.ToString()
 
-# daily candles of the lowest price: { "id": { "day": [open, high, low, close, units at close] } }, last 120 days
+# daily candles of the lowest price, last 35 days for tracked items and 14 for gear (older days move to the history files):
+# { "id": { "day": [open, high, low, close, units at close, est. units sold, est. value sold, market value at close] } }
 $loaded = Load-Json 'candles.json'
 $candles = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+function To-Candle($v) {
+  if (-not ($v -is [array]) -or $v.Count -lt 5) { throw 'bad' }
+  $a = New-Object 'long[]' 8; for ($j = 0; $j -lt 5; $j++) { $a[$j] = [long]$v[$j] }
+  if ($v.Count -ge 7) { $a[5] = [long]$v[5]; $a[6] = [long]$v[6] }
+  $a[7] = if ($v.Count -ge 8) { [long]$v[7] } else { $a[3] }
+  return ,$a
+}
 if ($loaded -is [System.Collections.IDictionary]) {
   foreach ($it in $loaded.GetEnumerator()) {
     if (-not ($it.Value -is [System.Collections.IDictionary])) { $dropped++; continue }
     $days = New-Object 'System.Collections.Generic.Dictionary[string,object]'
-    foreach ($kv in $it.Value.GetEnumerator()) {
-      try { [void][int]$kv.Key; $v = $kv.Value; if (-not ($v -is [array]) -or $v.Count -lt 5) { throw 'bad' }; $a = New-Object 'long[]' 7; for ($j = 0; $j -lt 5; $j++) { $a[$j] = [long]$v[$j] }; if ($v.Count -ge 7) { $a[5] = [long]$v[5]; $a[6] = [long]$v[6] }; $days[[string]$kv.Key] = $a } catch { $dropped++ }
-    }
+    foreach ($kv in $it.Value.GetEnumerator()) { try { [void][int]$kv.Key; $days[[string]$kv.Key] = (To-Candle $kv.Value) } catch { $dropped++ } }
     if ($days.Count) { $candles[[string]$it.Key] = $days }
   }
 }
-# ---- estimated sales: compare the previous snapshot's order book with this one ----------------------
-# Units that vanished from price levels at or below the new lowest ask were bought (or cancelled/expired),
-# so this is an estimate - the AH has no public trade log.
-$prevBook = Load-Json 'book.json'
-$sold = New-Object 'System.Collections.Generic.Dictionary[int,object]'
-$prevAt = [long]0
-if (-not $partial -and $prevBook -is [System.Collections.IDictionary] -and $prevBook.ContainsKey('items') -and $state.lastPull -gt 0 -and ($now - $state.lastPull) -lt 6 * 3600) {
-  $prevAt = [long]$prevBook['at']
-  foreach ($kv in $prevBook['items'].GetEnumerator()) {
-    try {
-      $id = [int]$kv.Key; $arr = $kv.Value; $u = [long]0; $val = [long]0
-      $has = $lad.ContainsKey($id); $nl = if ($has) { [long]$low[$id] } else { [long]::MaxValue }
-      for ($j = 0; $j + 1 -lt $arr.Count; $j += 2) {
-        $p = [long]$arr[$j]; $q = [long]$arr[$j + 1]
-        if ($p -lt $nl) { $gone = $q }
-        else { $nq = [long]0; if ($has) { $t = [long]0; if ($lad[$id].TryGetValue($p, [ref]$t)) { $nq = $t } }; $gone = [math]::Max([long]0, $q - $nq) }
-        if ($gone -gt 0) { $u += $gone; $val += $gone * $p }
-      }
-      if ($u -gt 0) { $e = New-Object 'long[]' 2; $e[0] = $u; $e[1] = $val; $sold[$id] = $e }
-    } catch { }
-  }
-}
-
 $dk = [string]$day
 foreach ($id in $low.Keys) {
   $k = [string]$id; $p = [long]$low[$id]
   if (-not $candles.ContainsKey($k)) { $candles[$k] = New-Object 'System.Collections.Generic.Dictionary[string,object]' }
   $c = $candles[$k]
-  $a = New-Object 'long[]' 7
+  $a = New-Object 'long[]' 8
   if ($c.ContainsKey($dk)) {
     $o = $c[$dk]
     $a[0] = [long]$o[0]; $a[1] = [math]::Max([long]$o[1], $p); $a[2] = [math]::Min([long]$o[2], $p); $a[5] = [long]$o[5]; $a[6] = [long]$o[6]
   } else { $a[0] = $p; $a[1] = $p; $a[2] = $p }
-  $a[3] = $p; $a[4] = [long]$qty[$id]
+  $a[3] = $p; $a[4] = [long]$qty[$id]; $a[7] = [long]$mv[$id]
   if ($sold.ContainsKey($id)) { $a[5] += $sold[$id][0]; $a[6] += $sold[$id][1] }
   $c[$dk] = $a
 }
+function Candle-Json($v) { '[' + ([string]$v[0]) + ',' + ([string]$v[1]) + ',' + ([string]$v[2]) + ',' + ([string]$v[3]) + ',' + ([string]$v[4]) + ',' + ([string]$v[5]) + ',' + ([string]$v[6]) + ',' + ([string]$v[7]) + ']' }
+
+# ---- long-term history (once a day): app/hist/bNN.js, 64 files split by item ID ----------------
+#   d = daily candles of tracked items (400 days, then weekly)   w = weekly candles (3 years)
+#   h = hourly [ts, low, units, market value, sold] of tracked items for the last $hDays days (14)
+# The dashboard loads one of these only when you open an item, so they never slow it down.
+$histDir = Join-Path $appDir 'hist'
+New-Item -ItemType Directory -Force -Path $histDir | Out-Null
+$NB = 64
+function WeekOf([int]$dd) { $dd - (($dd + 2) % 7) }   # Monday that starts the week (day 0 = Wed 2020-01-01)
+function Merge-Week($w, [string]$wk, $v) {
+  if (-not $w.ContainsKey($wk)) { $w[$wk] = $v.Clone(); return }
+  $o = $w[$wk]; $o[1] = [math]::Max($o[1], $v[1]); $o[2] = [math]::Min($o[2], $v[2]); $o[3] = $v[3]; $o[4] = $v[4]; $o[5] += $v[5]; $o[6] += $v[6]; $o[7] = $v[7]
+}
+$rolled = $false
+if (-not $partial -and $state.lastRoll -lt $day) {
+  $keepDays = 35; $hKeep = [math]::Max(7, [int]$state.hDays)
+  $dayStart = [DateTimeOffset]::new([datetime]::Now.Date).ToUnixTimeSeconds()
+  # what moves out of candles.json / hourly.json, grouped by file
+  $moveC = @{}; $moveH = @{}
+  foreach ($k in @($candles.Keys)) {
+    $c = $candles[$k]; $b = [int]$k % $NB
+    foreach ($dd in @($c.Keys)) {
+      if ([int]$dd -lt $day - $(if ($stack.Contains([int]$k)) { $keepDays } else { 14 })) {   # one-off gear: 14 days daily, then weekly
+        if (-not $moveC.ContainsKey($b)) { $moveC[$b] = New-Object System.Collections.ArrayList }
+        [void]$moveC[$b].Add(@($k, $dd, $c[$dd])); [void]$c.Remove($dd)
+      }
+    }
+    if ($c.Count -eq 0) { [void]$candles.Remove($k) }
+  }
+  foreach ($s in $snaps) {
+    $ts = [long]$s['ts']; if ($ts -le $state.histTs -or $ts -ge $dayStart) { continue }
+    foreach ($kv in $s['d'].GetEnumerator()) {
+      if (-not $stack.Contains([int]$kv.Key)) { continue }
+      $b = [int]$kv.Key % $NB
+      if (-not $moveH.ContainsKey($b)) { $moveH[$b] = New-Object System.Collections.ArrayList }
+      [void]$moveH[$b].Add(@($kv.Key, $ts, $kv.Value))
+    }
+    if ($ts -gt $state.histTs) { $state.histTs = $ts }
+  }
+  $hCut = $now - $hKeep * 86400
+  for ($b = 0; $b -lt $NB; $b++) {
+    $path = Join-Path $histDir ('b{0:D2}.js' -f $b)
+    $D = @{}; $W = @{}; $H = @{}
+    if (Test-Path $path) {
+      try {
+        $txt = [IO.File]::ReadAllText($path); $txt = $txt.Substring($txt.IndexOf('=', $txt.IndexOf('MT_HIST[')) + 1).TrimEnd().TrimEnd(';')
+        $o = $ser.DeserializeObject($txt)
+        foreach ($it in $o['d'].GetEnumerator()) { $m = @{}; foreach ($kv in $it.Value.GetEnumerator()) { $m[[string]$kv.Key] = (To-Candle $kv.Value) }; $D[[string]$it.Key] = $m }
+        foreach ($it in $o['w'].GetEnumerator()) { $m = @{}; foreach ($kv in $it.Value.GetEnumerator()) { $m[[string]$kv.Key] = (To-Candle $kv.Value) }; $W[[string]$it.Key] = $m }
+        foreach ($it in $o['h'].GetEnumerator()) { $l = New-Object System.Collections.ArrayList; foreach ($r in $it.Value) { if ([long]$r[0] -ge $hCut) { $x = New-Object 'long[]' 5; for ($j = 0; $j -lt 5; $j++) { $x[$j] = [long]$r[$j] }; [void]$l.Add($x) } }; if ($l.Count) { $H[[string]$it.Key] = $l } }
+      } catch { Log ("History file b{0:D2} was unreadable and was rebuilt: {1}" -f $b, $_.Exception.Message); $D = @{}; $W = @{}; $H = @{} }
+    }
+    if ($moveC.ContainsKey($b)) {
+      foreach ($r in $moveC[$b]) {
+        $k = $r[0]; $dd = [int]$r[1]; $v = $r[2]
+        if ($stack.Contains([int]$k)) { if (-not $D.ContainsKey($k)) { $D[$k] = @{} }; $D[$k][[string]$dd] = $v }
+        else { if (-not $W.ContainsKey($k)) { $W[$k] = @{} }; Merge-Week $W[$k] ([string](WeekOf $dd)) $v }
+      }
+    }
+    if ($moveH.ContainsKey($b)) {
+      foreach ($r in $moveH[$b]) {
+        $k = $r[0]; if (-not $H.ContainsKey($k)) { $H[$k] = New-Object System.Collections.ArrayList }
+        $v = $r[2]; $x = New-Object 'long[]' 5; $x[0] = [long]$r[1]; $x[1] = [long]$v[0]; $x[2] = [long]$v[1]; $x[3] = [long]$v[3]; $x[4] = [long]$v[4]   # [ts, low, units, market value, sold]
+        [void]$H[$k].Add($x)
+      }
+    }
+    # daily older than 400 days folds into weekly; weekly older than 3 years is dropped
+    foreach ($k in @($D.Keys)) { foreach ($dd in @($D[$k].Keys)) { if ([int]$dd -lt $day - 400) { if (-not $W.ContainsKey($k)) { $W[$k] = @{} }; Merge-Week $W[$k] ([string](WeekOf ([int]$dd))) $D[$k][$dd]; $D[$k].Remove($dd) } }; if ($D[$k].Count -eq 0) { $D.Remove($k) } }
+    foreach ($k in @($W.Keys)) { $wmax = if ($stack.Contains([int]$k)) { 1100 } else { 370 }; foreach ($wk in @($W[$k].Keys)) { if ([int]$wk -lt $day - $wmax) { $W[$k].Remove($wk) } }; if ($W[$k].Count -eq 0) { $W.Remove($k) } }   # weekly: 3 years for trade goods, 1 year for gear
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('window.MT_HIST=window.MT_HIST||{};MT_HIST["').Append($b).Append('"]={"d":{')
+    $f1 = $true; foreach ($k in $D.Keys) { if (-not $f1) { [void]$sb.Append(',') }; $f1 = $false; [void]$sb.Append('"').Append($k).Append('":{'); $f2 = $true; foreach ($kv in $D[$k].GetEnumerator()) { if (-not $f2) { [void]$sb.Append(',') }; $f2 = $false; [void]$sb.Append('"').Append($kv.Key).Append('":').Append((Candle-Json $kv.Value)) }; [void]$sb.Append('}') }
+    [void]$sb.Append('},"w":{')
+    $f1 = $true; foreach ($k in $W.Keys) { if (-not $f1) { [void]$sb.Append(',') }; $f1 = $false; [void]$sb.Append('"').Append($k).Append('":{'); $f2 = $true; foreach ($kv in $W[$k].GetEnumerator()) { if (-not $f2) { [void]$sb.Append(',') }; $f2 = $false; [void]$sb.Append('"').Append($kv.Key).Append('":').Append((Candle-Json $kv.Value)) }; [void]$sb.Append('}') }
+    [void]$sb.Append('},"h":{')
+    $f1 = $true; foreach ($k in $H.Keys) { if (-not $f1) { [void]$sb.Append(',') }; $f1 = $false; [void]$sb.Append('"').Append($k).Append('":['); $f2 = $true; $rows = $H[$k].ToArray(); $keys = New-Object 'long[]' $rows.Length; for ($j = 0; $j -lt $rows.Length; $j++) { $keys[$j] = $rows[$j][0] }; [Array]::Sort($keys, $rows); foreach ($x in $rows) { if (-not $f2) { [void]$sb.Append(',') }; $f2 = $false; [void]$sb.Append('[').Append([string]$x[0]).Append(',').Append([string]$x[1]).Append(',').Append([string]$x[2]).Append(',').Append([string]$x[3]).Append(',').Append([string]$x[4]).Append(']') }; [void]$sb.Append(']') }
+    [void]$sb.Append('}};')
+    if ($D.Count -or $W.Count -or $H.Count) { Save-Text $path $sb.ToString() } elseif (Test-Path $path) { Remove-Item $path -Force }
+  }
+  $state.lastRoll = $day; $rolled = $true
+  Log ('History files updated for the new day (hourly detail kept {0} days)' -f $hKeep)
+}
+
 $sb = New-Object System.Text.StringBuilder
 [void]$sb.Append('{'); $first = $true
 foreach ($k in @($candles.Keys)) {
   $c = $candles[$k]
-  foreach ($dd in @($c.Keys)) { if ([int]$dd -lt $day - 120) { [void]$c.Remove($dd) } }
-  if ($c.Count -eq 0) { [void]$candles.Remove($k); continue }
   if (-not $first) { [void]$sb.Append(',') }; $first = $false
   [void]$sb.Append('"').Append($k).Append('":{')
   $f2 = $true
-  foreach ($kv in $c.GetEnumerator()) {
-    if (-not $f2) { [void]$sb.Append(',') }; $f2 = $false
-    $v = $kv.Value
-    [void]$sb.Append('"').Append($kv.Key).Append('":[').Append([string][long]$v[0]).Append(',').Append([string][long]$v[1]).Append(',').Append([string][long]$v[2]).Append(',').Append([string][long]$v[3]).Append(',').Append([string][long]$v[4]).Append(',').Append([string][long]$v[5]).Append(',').Append([string][long]$v[6]).Append(']')
-  }
+  foreach ($kv in $c.GetEnumerator()) { if (-not $f2) { [void]$sb.Append(',') }; $f2 = $false; [void]$sb.Append('"').Append($kv.Key).Append('":').Append((Candle-Json $kv.Value)) }
   [void]$sb.Append('}')
 }
 [void]$sb.Append('}')
+Save-Text (Join-Path $dataDir 'candles.json') $sb.ToString()
+# the dashboard gets 35 days for tracked items, 7 days for one-off gear (older days load on demand)
+$sb = New-Object System.Text.StringBuilder
+[void]$sb.Append('{'); $first = $true
+foreach ($k in $candles.Keys) {
+  $lim = if ($stack.Contains([int]$k)) { 35 } else { 7 }
+  $f2 = $true
+  foreach ($kv in $candles[$k].GetEnumerator()) {
+    if ([int]$kv.Key -lt $day - $lim) { continue }
+    if ($f2) { if (-not $first) { [void]$sb.Append(',') }; $first = $false; [void]$sb.Append('"').Append($k).Append('":{') } else { [void]$sb.Append(',') }
+    $f2 = $false; [void]$sb.Append('"').Append($kv.Key).Append('":').Append((Candle-Json $kv.Value))
+  }
+  if (-not $f2) { [void]$sb.Append('}') }
+}
+[void]$sb.Append('}')
 $candlesJson = $sb.ToString()
-Save-Text (Join-Path $dataDir 'candles.json') $candlesJson
+
+# ---- best time to buy / sell: price vs. its own recent average by weekday x hour (local time) -----------
+# profiles.json: { "id": [ema, n[168], price-ratio sum (x1000)[168], units sold sum[168]] } for tracked items
+$prof = @{}
+$pl = Load-Json 'profiles.json'
+if ($pl -is [System.Collections.IDictionary]) {
+  foreach ($kv in $pl.GetEnumerator()) {
+    try { $v = $kv.Value; if ($v.Count -ne 4 -or $v[1].Count -ne 168) { throw 'bad' }; $n = New-Object 'long[]' 168; $p = New-Object 'long[]' 168; $s2 = New-Object 'long[]' 168
+      for ($j = 0; $j -lt 168; $j++) { $n[$j] = [long]$v[1][$j]; $p[$j] = [long]$v[2][$j]; $s2[$j] = [long]$v[3][$j] }
+      $prof[[string]$kv.Key] = @([double]$v[0], $n, $p, $s2) } catch { $dropped++ }
+  }
+}
+if (-not $partial) {
+  $lt = [DateTimeOffset]::FromUnixTimeSeconds($snapAt).LocalDateTime
+  $slot = ([int]$lt.DayOfWeek) * 24 + $lt.Hour
+  foreach ($id in $mv.Keys) {
+    if (-not $stack.Contains($id)) { continue }
+    $k = [string]$id; $v = [double]$mv[$id]; if ($v -le 0) { continue }
+    if (-not $prof.ContainsKey($k)) { $prof[$k] = @($v, (New-Object 'long[]' 168), (New-Object 'long[]' 168), (New-Object 'long[]' 168)) }
+    $P = $prof[$k]; $ema = [double]$P[0]
+    $P[1][$slot] += 1; $P[2][$slot] += [long][math]::Round(1000 * $v / $ema)
+    if ($sold.ContainsKey($id)) { $P[3][$slot] += $sold[$id][0] }
+    $P[0] = $ema + ($v - $ema) / 48     # ~2-day moving baseline
+  }
+}
+$sb = New-Object System.Text.StringBuilder; $fb = New-Object System.Text.StringBuilder
+[void]$sb.Append('{'); [void]$fb.Append('{'); $first = $true; $ff = $true
+foreach ($kv in $prof.GetEnumerator()) {
+  $P = $kv.Value
+  if (-not $first) { [void]$sb.Append(',') }; $first = $false
+  [void]$sb.Append('"').Append($kv.Key).Append('":[').Append([string][math]::Round($P[0], 2)).Append(',[').Append(($P[1] -join ',')).Append('],[').Append(($P[2] -join ',')).Append('],[').Append(($P[3] -join ',')).Append(']]')
+  # for the dashboard: average price by hour of day and by weekday (per mille of baseline), units sold per hour
+  $tot = 0; foreach ($x in $P[1]) { $tot += $x }
+  if ($tot -lt 24) { continue }
+  $hp = New-Object 'double[]' 24; $hn = New-Object 'double[]' 24; $wp = New-Object 'double[]' 7; $wn = New-Object 'double[]' 7; $hs = New-Object 'double[]' 24
+  for ($j = 0; $j -lt 168; $j++) { $h = $j % 24; $w = [math]::Floor($j / 24); $hp[$h] += $P[2][$j]; $hn[$h] += $P[1][$j]; $wp[$w] += $P[2][$j]; $wn[$w] += $P[1][$j]; $hs[$h] += $P[3][$j] }
+  $o = New-Object System.Collections.ArrayList; [void]$o.Add([string]$tot)
+  for ($h = 0; $h -lt 24; $h++) { [void]$o.Add($(if ($hn[$h]) { [string][math]::Round($hp[$h] / $hn[$h]) } else { '0' })) }
+  for ($w = 0; $w -lt 7; $w++) { [void]$o.Add($(if ($wn[$w]) { [string][math]::Round($wp[$w] / $wn[$w]) } else { '0' })) }
+  for ($h = 0; $h -lt 24; $h++) { [void]$o.Add($(if ($hn[$h]) { [string][math]::Round(10 * $hs[$h] / $hn[$h]) } else { '0' })) }
+  if (-not $ff) { [void]$fb.Append(',') }; $ff = $false
+  [void]$fb.Append('"').Append($kv.Key).Append('":[').Append(($o -join ',')).Append(']')
+}
+[void]$sb.Append('}'); [void]$fb.Append('}')
+Save-Text (Join-Path $dataDir 'profiles.json') $sb.ToString()
+$profJson = $fb.ToString()
+
+# ---- coverage: every snapshot time for the last 90 days, so missed hours show up on the Logs tab ----------
+$cov = New-Object System.Collections.Generic.List[long]
+$cl = Load-Json 'coverage.json'
+if ($cl -is [array]) { foreach ($x in $cl) { try { if ($now - [long]$x -lt 90 * 86400) { $cov.Add([long]$x) } } catch { } } }
+if (-not $partial -and -not $cov.Contains([long]$snapAt)) { $cov.Add([long]$snapAt) }
+$covJson = '[' + (($cov | Sort-Object) -join ',') + ']'
+Save-Text (Join-Path $dataDir 'coverage.json') $covJson
 
 # tape: [ts, item, units, value] per item per snapshot, last 24 hours
 $tape = New-Object System.Collections.ArrayList
@@ -329,32 +528,21 @@ $sb = New-Object System.Text.StringBuilder; [void]$sb.Append('['); $first2 = $tr
 foreach ($e in $tape) { if (-not $first2) { [void]$sb.Append(',') }; $first2 = $false; [void]$sb.Append('[').Append([string]$e[0]).Append(',').Append([string]$e[1]).Append(',').Append([string]$e[2]).Append(',').Append([string]$e[3]).Append(']') }
 [void]$sb.Append(']'); $tapeJson = $sb.ToString()
 Save-Text (Join-Path $dataDir 'tape.json') $tapeJson
-
-# this snapshot's book (cheapest 40 levels) for the next diff - kept as it was when this pull is incomplete
-if (-not $partial) {
-$sb = New-Object System.Text.StringBuilder; [void]$sb.Append('{"at":').Append([string][long]$snapAt).Append(',"items":{'); $first2 = $true
-foreach ($id in $lad.Keys) {
-  if (-not $first2) { [void]$sb.Append(',') }; $first2 = $false
-  [void]$sb.Append('"').Append([string]$id).Append('":['); $n = 0
-  foreach ($kv in $lad[$id].GetEnumerator()) { if ($n) { [void]$sb.Append(',') }; [void]$sb.Append([string][long]$kv.Key).Append(',').Append([string][long]$kv.Value); $n++; if ($n -ge 40) { break } }
-  [void]$sb.Append(']')
-}
-[void]$sb.Append('}}')
-Save-Text (Join-Path $dataDir 'book.json') $sb.ToString()
-}
+$oldBook = Join-Path $dataDir 'book.json'; if (Test-Path $oldBook) { Remove-Item $oldBook -Force }   # replaced by listings.gz
 
 # ---- dashboard file ------------------------------------------------------------------
-# hourly series transposed per item: { id: [[snapIndex, low, units], ...] }
+# hourly series transposed per item: { id: [[snapIndex, low, units, market value, sold], ...] }
 $series = New-Object 'System.Collections.Generic.Dictionary[string,System.Text.StringBuilder]'
 $tsParts = New-Object System.Collections.ArrayList
 $i = 0
 foreach ($s in $snaps) {
+  if ($now - [long]$s['ts'] -gt 30 * 3600) { continue }   # the dashboard gets the last 30 hours; older hours load from the history files
   [void]$tsParts.Add([string][long]$s['ts'])
   foreach ($kv in $s['d'].GetEnumerator()) {
     $b = $null
     if (-not $series.TryGetValue($kv.Key, [ref]$b)) { $b = New-Object System.Text.StringBuilder; $series[$kv.Key] = $b } else { [void]$b.Append(',') }
     $v = $kv.Value
-    [void]$b.Append('[').Append([string]$i).Append(',').Append([string][long]$v[0]).Append(',').Append([string][long]$v[1]).Append(']')
+    [void]$b.Append('[').Append([string]$i).Append(',').Append([string]$v[0]).Append(',').Append([string]$v[1]).Append(',').Append([string]$v[3]).Append(',').Append([string]$v[4]).Append(']')
   }
   $i++
 }
@@ -384,10 +572,21 @@ foreach ($id in $lad.Keys) {
 [void]$sb.Append('}')
 $bookJson = $sb.ToString()
 
+# ---- storage: total size, and the cap from config.json (maxStorageMB, default 100) ----------------------
+$capMB = 100; if ($cfg.PSObject.Properties.Name -contains 'maxStorageMB' -and [int]$cfg.maxStorageMB -gt 0) { $capMB = [int]$cfg.maxStorageMB }
+$bytes = [long]0
+foreach ($dir in @($dataDir, $histDir)) { foreach ($f in (Get-ChildItem $dir -File -ErrorAction SilentlyContinue)) { $bytes += $f.Length } }
+$apiPath = Join-Path $appDir 'api_data.js'; if (Test-Path $apiPath) { $bytes += (Get-Item $apiPath).Length }
+# over the cap: keep less hourly detail (14 -> 7 days) from the next daily update; back up again when there's room
+if ($bytes -gt $capMB * 1MB -and $state.hDays -gt 7) { $state.hDays = [math]::Max(7, $state.hDays - 7); Log ("Storage {0:N0} MB is over the {1} MB cap - hourly detail cut to {2} days" -f ($bytes / 1MB), $capMB, $state.hDays) }
+elseif ($bytes -lt $capMB * 0.6 * 1MB -and $state.hDays -lt 14) { $state.hDays = [math]::Min(14, $state.hDays + 7) }
+
 $housesJson = (@($cfg.houses) | ForEach-Object { [string][int]$_ }) -join ','
 $js = 'window.MIDAS_API = {"region":' + (JStr $cfg.region) + ',"ruleset":' + [string][int]$cfg.ruleset + ',"houses":[' + $housesJson + ']' +
   ',"updated":' + [string][long]$now + ',"snapshotAt":' + [string][long]$snapAt + ',"prevSnapshotAt":' + [string][long]$prevAt + ',"auctions":' + [string][long]$total + ',"hourlyTs":[' + ($tsParts -join ',') + ']' +
-  ',"hourly":' + $hourlyJson + ',"candles":' + $candlesJson + ',"book":' + $bookJson + ',"tape":' + $tapeJson + '};'
+  ',"hourly":' + $hourlyJson + ',"candles":' + $candlesJson + ',"book":' + $bookJson + ',"tape":' + $tapeJson +
+  ',"prof":' + $profJson + ',"coverage":' + $covJson + ',"histBuckets":' + $NB + ',"tracked":' + $stack.Count +
+  ',"storage":{"bytes":' + $bytes + ',"capMB":' + $capMB + ',"hDays":' + [int]$state.hDays + '}};'
 Save-Text (Join-Path $appDir 'api_data.js') $js
 
 # ---- item names for new Forever items (IDs the bundled Classic list doesn't have) ----------------
