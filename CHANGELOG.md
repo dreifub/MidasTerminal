@@ -3,6 +3,16 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v1.2.3 - 2026-12-06
+
+### Fixed - table sorting
+- **Every column in every table now sorts.** Many headers (Cost, Profit, ROI, Units, Mkt value, Score, Last, Trend and more on the Flips, Craft, Disenchant, Screener and Positions tables) did nothing or sorted only one way. All tables now use one sorter: click a header to sort, click again to flip high/low. Numbers start high-to-low, names A-Z, and blanks (`-`, `n/a`) always go to the bottom.
+- **Sorts no longer reset** when new market data arrives or you switch tabs. Each table remembers its sort.
+- **Whole lists are sorted**, not just the top 150-250 rows the old default order kept.
+
+### New
+- **Multi-column sort:** Shift+click more headers to sort by them next, e.g. **ROI, then Cost**. Headers show the order (`ROI ▼1`, `Cost ▼2`). Shift+click a sorted header again to flip it.
+
 ## v1.2.2 - 2026-12-06
 
 ### Fixed - missing names

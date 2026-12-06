@@ -414,12 +414,12 @@ function calcTicket() {
 }
 
 // ---------------------------------------------------------------- bottom tabs
-function th(key, label, tab) { return `<th class="s ${sorts[tab] === key ? 'on' : ''}" data-sort="${tab}:${key}">${label}</th>`; }
+function th(key, label) { return `<th>${label}</th>`; }   // every column header is sortable by the table sorter below
 function farmList() {
   const rows = Object.keys(CAT).map(id => metrics[id]).filter(m => m && srcOn && srcOn[srcOf(m.id)]);
   return rows.sort((a, b) => farmSort === 'trend' ? b.heat - a.heat : b.score - a.score);
 }
-function renderBottom() { renderBottom0(); applyFlash($('#bbody')); renderFkeys(); }
+function renderBottom() { renderBottom0(); applySorts($('#bbody')); applyFlash($('#bbody')); renderFkeys(); }
 function renderBottom0() {
   document.querySelectorAll('[data-bt]').forEach(b => b.classList.toggle('on', b.dataset.bt === bottomTab));
   const el = $('#bbody'); store.set('bt', bottomTab);
@@ -446,7 +446,7 @@ function renderBottom0() {
     const k = sorts.flip; F.sort((a, b) => b[k] - a[k]);
     el.innerHTML = `<div class="bar"><label class="mut">Min ROI <input id="fr" type="number" min="0" step="5" value="${Math.round(minRoi * 100)}" style="width:60px">%</label><label class="mut">Min profit <input id="fp" type="number" min="0" step="1" value="${minP}" style="width:60px">g</label><span class="mut">Buys listings under the 14-day fair price, relists at fair after the 5% cut. Capped at a quarter of normal supply. ${S.api ? 'Book from the API, ' + ago(S.api.updated) : 'Book from your last full Midas scan - verify in game'}.</span></div>
       <table class="t"><thead><tr><th>Symbol</th><th>Buy from</th><th>Sell at (fair)</th>${th('units', 'Units', 'flip')}${th('cost', 'Cost', 'flip')}${th('profit', 'Profit', 'flip')}${th('roi', 'ROI', 'flip')}<th>Data</th></tr></thead><tbody>
-      ${F.slice(0, 150).map(f => `<tr data-id="${f.id}"><td><span class="tk">${esc(tickOf(f.id))}</span> <span class="mut">${esc(nameOf(f.id))}</span></td><td>${money(f.buyAt)}</td><td>${money(f.sellAt)}</td><td>${f.units.toLocaleString()}</td><td>${money(f.cost)}</td><td class="up">${money(f.profit)}</td><td class="up">${(f.roi * 100).toFixed(0)}%</td><td class="mut">${metrics[f.id].days}d${f.conf < .6 ? ' (thin)' : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="mut">No flips at these settings.</td></tr>'}</tbody></table>`;
+      ${F.slice(0, 1500).map(f => `<tr data-id="${f.id}"><td><span class="tk">${esc(tickOf(f.id))}</span> <span class="mut">${esc(nameOf(f.id))}</span></td><td>${money(f.buyAt)}</td><td>${money(f.sellAt)}</td><td>${f.units.toLocaleString()}</td><td>${money(f.cost)}</td><td class="up">${money(f.profit)}</td><td class="up">${(f.roi * 100).toFixed(0)}%</td><td class="mut">${metrics[f.id].days}d${f.conf < .6 ? ' (thin)' : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="mut">No flips at these settings.</td></tr>'}</tbody></table>`;
   } else if (bottomTab === 'alert') {
     const m = metrics[sel];
     el.innerHTML = `<div class="bar"><b>${esc(tickOf(sel))}</b><span class="mut">${esc(nameOf(sel))} now ${m ? money(m.cur) : '-'}</span>
@@ -475,7 +475,7 @@ function renderBottom0() {
     };
     const P = PRE[preset] || PRE.all;
     let rows = Object.values(metrics).filter(m => m.cur >= f.min * 10000 && m.qty >= f.qty && P[1](m) && (!f.q || (nameOf(m.id) + ' ' + tickOf(m.id)).toLowerCase().includes(f.q.toLowerCase())));
-    rows.sort(P[2] || ((a, b) => (b[k] || 0) - (a[k] || 0))); const total = rows.length; rows = rows.slice(0, 250);
+    rows.sort(P[2] || ((a, b) => (b[k] || 0) - (a[k] || 0))); const total = rows.length; rows = rows.slice(0, 1500);
     const presetBar = `<div class="bar presets">${Object.entries(PRE).map(([key, v]) => `<button class="chip ${preset === key ? 'on' : ''}" data-pre="${key}">${v[0]}</button>`).join('')}${preset === 'over' || preset === 'ob' ? '<span class="mut">RSI needs 15+ days of data per item</span>' : ''}${preset === 'vol' && !S.tape ? '<span class="mut">needs hourly auto-tracking</span>' : ''}</div>`;
     el.innerHTML = presetBar + `<div class="bar"><input id="sq" placeholder="Filter name / symbol" value="${esc(f.q)}"><label class="mut">Min price <input id="smin" type="number" min="0" step="0.1" value="${f.min || ''}" style="width:70px">g</label><label class="mut">Min listed <input id="sqty" type="number" min="0" value="${f.qty}" style="width:60px"></label><span class="mut">${total.toLocaleString()} match &middot; showing ${rows.length}</span></div>
       <table class="t"><thead><tr><th>Symbol</th>${th('cur', 'Last', 'scr')}${th('d1', 'Chg', 'scr')}${th('slope', 'Trend/d', 'scr')}${th('supply', 'Supply', 'scr')}${th('qty', 'Listed', 'scr')}${th('vsFair', 'vs fair', 'scr')}${th('days', 'Days', 'scr')}${th('score', 'Score', 'scr')}</tr></thead><tbody>
@@ -502,13 +502,13 @@ function renderBottom0() {
         <label class="mut"><input type="checkbox" id="cknown" ${craftKnown ? 'checked' : ''}> Only recipes I know</label><label class="mut">Min profit <input id="cmin" type="number" min="0" value="${minP}" style="width:60px">g</label>
         <span class="mut">Mats priced at the cheaper of AH, vendor or crafting them yourself (cooldown crafts excluded as sources). Profit is after the 5% AH cut. Hover a row for the mats. Ranks/known recipes come from Midas when you open a profession window.</span></div>
         <table class="t"><thead><tr><th>Product</th><th class="l">Profession</th><th>Skill</th><th>Known by</th>${th('cost', 'Mats cost', 'craft')}${th('revenue', 'Sells for (net)', 'craft')}${th('profit', 'Profit', 'craft')}${th('roi', 'ROI', 'craft')}${th('avgQ', 'Avg listed', 'craft')}<th>Trend/d</th>${th('best', 'Score', 'craft')}</tr></thead><tbody>
-        ${rows.slice(0, 200).map(c => `<tr data-id="${c.id}" title="${esc(partsTip(c.parts))}"><td><span class="tk">${esc(tickOf(c.id))}</span> <span class="mut">${esc(nameOf(c.id))}</span>${c.yieldAvg > 1 ? ` <span class="mut">x${c.yieldAvg}</span>` : ''}${c.cd ? ' <span class="warn" title="Daily cooldown craft">CD</span>' : ''}</td><td class="l mut">${c.prof}</td><td>${c.yellow}</td><td>${c.known.length ? '<span class="up">&#10003; ' + esc(c.known.join(', ')) + '</span>' : '<span class="mut">-</span>'}</td>
+        ${rows.slice(0, 1500).map(c => `<tr data-id="${c.id}" title="${esc(partsTip(c.parts))}"><td><span class="tk">${esc(tickOf(c.id))}</span> <span class="mut">${esc(nameOf(c.id))}</span>${c.yieldAvg > 1 ? ` <span class="mut">x${c.yieldAvg}</span>` : ''}${c.cd ? ' <span class="warn" title="Daily cooldown craft">CD</span>' : ''}</td><td class="l mut">${c.prof}</td><td>${c.yellow}</td><td>${c.known.length ? '<span class="up">&#10003; ' + esc(c.known.join(', ')) + '</span>' : '<span class="mut">-</span>'}</td>
           <td>${money(c.cost)}</td><td>${money(c.revenue)}</td><td class="${cls(c.profit)}">${money(c.profit)}</td><td class="${cls(c.roi)}">${(c.roi * 100).toFixed(0)}%</td><td>${Math.round(c.m.avgQ)}</td><td>${pct(c.m.slope)}</td><td>${mtx(c.best)}</td></tr>`).join('') || '<tr><td colspan="11" class="mut">No profitable crafts at these settings.</td></tr>'}</tbody></table>`;
     } else if (craftMode === 'de') {
       const D = MT.disenchants(S, metrics, M.vendor); const k = sorts.de; D.sort((a, b) => b[k] - a[k]);
       el.innerHTML = `<div class="bar">${modes}</div><div class="bar"><span class="mut">Uncommon, rare and epic gear on the AH whose expected disenchant value (after the 5% cut on the mats) beats its price. Odds are the community-measured table Midas uses. Book from ${S.api ? 'the API, ' + ago(S.api.updated) : 'your last full Midas scan - check in game'}.</span></div>
         <table class="t"><thead><tr><th>Item</th><th>Quality</th><th>iLvl</th><th>Ask</th><th>DE value</th>${th('units', 'Units under value', 'de')}${th('cost', 'Cost', 'de')}${th('profit', 'Profit', 'de')}${th('roi', 'ROI', 'de')}<th class="l">Yields</th></tr></thead><tbody>
-        ${D.slice(0, 150).map(x => `<tr data-id="${x.id}"><td><span class="tk">${esc(tickOf(x.id))}</span> <span class="mut">${esc(nameOf(x.id))}</span></td><td>${esc(x.meta.quality)}</td><td>${x.meta.ilvl}</td><td>${money(x.ask)}</td><td>${money(x.value)}</td><td>${x.units}</td><td>${money(x.cost)}</td><td class="up">${money(x.profit)}</td><td class="up">${(x.roi * 100).toFixed(0)}%</td><td class="l mut">${x.res.map(r => `${Math.round(r.chance * 100)}% ${r.lo}${r.hi > r.lo ? '-' + r.hi : ''} ${esc(nameOf(r.id))}`).join(', ')}</td></tr>`).join('') || '<tr><td colspan="10" class="mut">Nothing below disenchant value right now.</td></tr>'}</tbody></table>`;
+        ${D.slice(0, 1500).map(x => `<tr data-id="${x.id}"><td><span class="tk">${esc(tickOf(x.id))}</span> <span class="mut">${esc(nameOf(x.id))}</span></td><td>${esc(x.meta.quality)}</td><td>${x.meta.ilvl}</td><td>${money(x.ask)}</td><td>${money(x.value)}</td><td>${x.units}</td><td>${money(x.cost)}</td><td class="up">${money(x.profit)}</td><td class="up">${(x.roi * 100).toFixed(0)}%</td><td class="l mut">${x.res.map(r => `${Math.round(r.chance * 100)}% ${r.lo}${r.hi > r.lo ? '-' + r.hi : ''} ${esc(nameOf(r.id))}`).join(', ')}</td></tr>`).join('') || '<tr><td colspan="10" class="mut">Nothing below disenchant value right now.</td></tr>'}</tbody></table>`;
     } else {
       const E = MT.enchants(S, metrics, M.vendor, M.names, M.enchNames).sort((a, b) => (a.cost ?? 1e15) - (b.cost ?? 1e15) || a.yellow - b.yellow);
       el.innerHTML = `<div class="bar">${modes}</div><div class="bar"><span class="mut">Mat cost of every enchant at today's prices, for pricing your enchanting service. Names for the newer WoW Forever enchants come from the game: log in once with MidasFarm enabled and they fill in here.</span></div>
@@ -617,6 +617,7 @@ function showHelp() {
     <tr><td><kbd>/</kbd></td><td>Command line (type a ticker or a command, press Enter)</td></tr>
     <tr><td><kbd>&uarr;</kbd> <kbd>&darr;</kbd></td><td>Move through the watchlist, or through search results</td></tr>
     <tr><td><kbd>Esc</kbd></td><td>Close this / leave the command line</td></tr></table>
+    <h3 style="margin-top:14px">SORTING TABLES</h3><p class="mut">Click any column header to sort; click it again to flip high/low. <b>Shift+click</b> more headers to sort by them next, e.g. ROI then Cost (headers show &#9660;1, &#9660;2). Your sort stays put when new data arrives.</p>
     <h3 style="margin-top:14px">COMMANDS</h3><table>
     <tr><td><code>RUNE</code></td><td>Open a ticker (or type part of an item name)</td></tr>
     <tr><td><code>RUNE DES</code> / <code>BOOK</code> / <code>TKT</code> / <code>TS</code></td><td>Ticker + summary, order book, trade ticket, or its time &amp; sales</td></tr>
@@ -658,24 +659,68 @@ function applyFlash(root) {
 function cellVal(td) {
   if (td.dataset.v != null) return +td.dataset.v;
   let t = td.textContent.trim().replace(/,/g, '');
+  if (t === '' || t === '-' || /^(n\/a|no price)$/i.test(t)) return null;          // blanks always sort last
   let m = t.match(/^([+-]?[\d.]+)%/); if (m) return +m[1];
-  const neg = /^-/.test(t); t = t.replace(/^-/, '');
+  const neg = /^[-−]/.test(t); t = t.replace(/^[-+−]/, '');
   const re = /([\d.]+)(k?)\s*([gsc])\b/g; let v = 0, hit = false, x;
   while ((x = re.exec(t))) { hit = true; v += parseFloat(x[1]) * (x[2] ? 1000 : 1) * ({ g: 10000, s: 100, c: 1 }[x[3]]); }
   if (hit) return neg ? -v : v;
-  m = t.match(/^[\d.]+(?=\s|$|x|d\b)/); if (m) return (neg ? -1 : 1) * parseFloat(m[0]);
+  m = t.match(/^[\d.]+(?=\s|$|x|d\b|h\b|m\b)/); if (m) return (neg ? -1 : 1) * parseFloat(m[0]);
   return td.textContent.trim().toLowerCase();
 }
+// Table sorting, like a trading terminal: click a header to sort (click again to flip),
+// Shift+click more headers to add them as 2nd/3rd sort keys (e.g. ROI, then Cost).
+// The sort is remembered per table and re-applied whenever the data refreshes.
+let tsorts = store.get('tsorts', {});
+const headLabel = h => h.textContent.replace(/\s*[▲▼]\d?$/, '').trim();
+function tableKey(table) {
+  const hs = [...table.tHead.rows[0].cells].map(headLabel);
+  return (bottomTab || '') + '|' + hs.join('|');
+}
+function cmpCells(x, y) {
+  if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
+  const nx = typeof x === 'number', ny = typeof y === 'number';
+  if (nx && ny) return x - y;
+  if (nx !== ny) return nx ? -1 : 1;
+  return String(x).localeCompare(String(y));
+}
+function sortTable(table) {
+  if (!table.tHead || !table.tBodies[0]) return;
+  const ths = [...table.tHead.rows[0].cells], keys = tsorts[tableKey(table)] || [];
+  ths.forEach(h => { h.textContent = headLabel(h); h.classList.remove('on'); h.classList.add('s'); });
+  const spec = keys.map(([label, dir]) => [ths.findIndex(h => headLabel(h) === label), dir]).filter(k => k[0] >= 0);
+  spec.forEach(([i, dir], n) => { ths[i].classList.add('on'); ths[i].textContent += ' ' + (dir === 'desc' ? '▼' : '▲') + (spec.length > 1 ? n + 1 : ''); });
+  if (!spec.length) return;
+  const body = table.tBodies[0], rows = [...body.rows], data = rows.filter(r => r.cells.length >= ths.length), rest = rows.filter(r => r.cells.length < ths.length);
+  const vals = new Map(data.map(r => [r, spec.map(([i]) => cellVal(r.cells[i]))]));
+  data.sort((a, b) => {
+    const va = vals.get(a), vb = vals.get(b);
+    for (let k = 0; k < spec.length; k++) {
+      const x = va[k], y = vb[k];
+      if (x === null || y === null) { if (x !== y) return x === null ? 1 : -1; continue; }   // blanks last either way
+      const c = cmpCells(x, y); if (c) return spec[k][1] === 'desc' ? -c : c;
+    }
+    return 0;
+  });
+  data.concat(rest).forEach(r => body.appendChild(r));
+}
+function applySorts(root) { (root || document).querySelectorAll('table.t').forEach(t => { if (t.tHead && t.tHead.rows.length) sortTable(t); }); }
 document.addEventListener('click', e => {
-  const th = e.target.closest('table.t th'); if (!th || th.dataset.sort) return;
-  const table = th.closest('table'), body = table.tBodies[0]; if (!body) return;
-  const idx = [...th.parentNode.children].indexOf(th), dir = th.dataset.dir === 'desc' ? 'asc' : 'desc';
-  th.parentNode.querySelectorAll('th').forEach(h => { delete h.dataset.dir; h.classList.remove('on'); h.textContent = h.textContent.replace(/ [▲▼]$/, ''); });
-  th.dataset.dir = dir; th.classList.add('on'); th.textContent += dir === 'desc' ? ' ▼' : ' ▲';
-  const rows = [...body.rows].filter(r => r.cells.length > idx);
-  rows.sort((a, b) => { const x = cellVal(a.cells[idx]), y = cellVal(b.cells[idx]); const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y)); return dir === 'desc' ? -c : c; });
-  rows.forEach(r => body.appendChild(r));
+  const th = e.target.closest('table.t thead th'); if (!th) return;
+  const table = th.closest('table'), key = tableKey(table), label = headLabel(th);
+  let keys = (tsorts[key] || []).slice(); const at = keys.findIndex(k => k[0] === label);
+  const text = cellVal(table.tBodies[0] && table.tBodies[0].rows[0] && table.tBodies[0].rows[0].cells[th.cellIndex] || th);
+  const first = typeof text === 'string' ? 'asc' : 'desc';           // numbers start high-to-low, names A-Z
+  if (e.shiftKey) {
+    if (at >= 0) keys[at] = [label, keys[at][1] === 'desc' ? 'asc' : 'desc']; else keys.push([label, first]);
+  } else {
+    keys = [[label, at === 0 ? (keys[0][1] === 'desc' ? 'asc' : 'desc') : first]];   // click the primary column again to flip it
+  }
+  tsorts[key] = keys.slice(0, 3); store.set('tsorts', tsorts);
+  sortTable(table);
+  e.preventDefault();
 });
+document.addEventListener('mousedown', e => { if (e.shiftKey && e.target.closest('table.t thead th')) e.preventDefault(); });   // no text selection on Shift+click
 
 // ---------------------------------------------------------------- alerts
 function checkAlerts() {
