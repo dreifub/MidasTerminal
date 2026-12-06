@@ -102,10 +102,13 @@ body.drag::after{content:"Drop Midas.lua / MidasFarm.lua";position:fixed;inset:1
 .news{padding:6px 10px;border-bottom:1px solid #121821;cursor:pointer}.news:hover{background:#ffffff05}.news small{color:var(--mut);display:block}
 @media (max-width:1150px){#markets{grid-template-columns:1fr 1fr}.span4{grid-column:1/-1}}
 /* function key bar (Bloomberg style) */
-#fkeys{display:flex;gap:1px;background:var(--ln);border-top:1px solid var(--ln);flex-wrap:wrap}
-#fkeys button{flex:1;min-width:90px;background:var(--p);padding:4px 8px;text-align:left;font-size:11.5px;color:var(--tx);display:flex;gap:7px;align-items:center}
-#fkeys button:hover,#fkeys button.on{background:var(--p3)}
-#fkeys kbd{background:var(--gold);color:#140f02;font:700 11px/1 ui-monospace,Consolas,monospace;padding:3px 5px;border-radius:2px;min-width:16px;text-align:center}
+#fkeys{display:flex;align-items:center;gap:2px;min-height:30px;padding:2px 8px;background:var(--p);border-bottom:1px solid var(--ln);flex-wrap:wrap}
+#fkeys button{flex:none;display:flex;align-items:center;gap:6px;padding:4px 10px;border-radius:4px;font-size:12.5px;color:var(--mut);white-space:nowrap}
+#fkeys button:hover{color:var(--tx);background:var(--p2)}
+#fkeys button.on{color:var(--tx);background:var(--p3);box-shadow:inset 0 -2px var(--gold)}
+#fkeys kbd{font:600 10px/1 ui-monospace,Consolas,monospace;color:var(--dim);border:1px solid var(--ln);border-radius:3px;padding:2px 4px;min-width:14px;text-align:center}
+#fkeys button.on kbd{color:var(--gold);border-color:var(--gold)}
+#fkeys .sp{flex:1}
 .pop{display:none;position:absolute;right:0;top:32px;z-index:35;background:var(--p2);border:1px solid var(--ln);border-radius:6px;padding:10px;width:260px;box-shadow:0 12px 32px #000a}
 .pop.show{display:block}.pop label{display:flex;justify-content:space-between;align-items:center;margin:5px 0;color:var(--mut)}.pop input{width:80px}
 .modal{position:fixed;inset:0;background:#000b;display:none;align-items:center;justify-content:center;z-index:60}.modal.show{display:flex}
@@ -134,7 +137,6 @@ body.drag::after{content:"Drop Midas.lua / MidasFarm.lua";position:fixed;inset:1
 <body>
 <div id="top">
   <div class="logo"><img src="icon-192.png" alt="" width="24" height="24" style="vertical-align:-6px;margin-right:6px">MIDAS <b>TERMINAL</b></div>
-  <nav id="nav"><button class="tab" data-view="markets">Markets</button><button class="tab" data-view="trade">Trade</button><button class="tab" data-view="charts">Charts</button></nav>
   <select id="scope" title="Market"></select>
   <div id="sw"><input id="q" placeholder="Ticker or command  (HELP)   /" autocomplete="off" spellcheck="false"><div id="qres"></div></div>
   <span class="pill" id="feed"><i class="dot"></i><span>No data</span></span>
@@ -147,6 +149,7 @@ body.drag::after{content:"Drop Midas.lua / MidasFarm.lua";position:fixed;inset:1
   <button class="btn2" id="loadbtn" title="Load Midas.lua / MidasFarm.lua from WTF\Account\&lt;account&gt;\SavedVariables">Load file</button>
   <input type="file" id="file" accept=".lua" multiple hidden>
 </div>
+<nav id="fkeys"></nav>
 <div id="banner"></div>
 <div id="idx"></div>
 <main id="trade">
@@ -174,7 +177,6 @@ body.drag::after{content:"Drop Midas.lua / MidasFarm.lua";position:fixed;inset:1
 </main>
 <section id="markets" style="display:none"></section>
 <section id="charts" style="display:none"></section>
-<footer id="fkeys"></footer>
 <div id="help" class="modal"><div class="mbox" id="helpbox"></div></div>
 <div id="empty"><h2>No market data loaded</h2><p id="empty-msg">Open Midas Terminal from its desktop shortcut, or click <b>Load file</b> / drop <code>Midas.lua</code> here.<br>It lives in <code>World of Warcraft\_forever_\WTF\Account\&lt;account&gt;\SavedVariables</code>.</p><button class="btn" onclick="document.getElementById('file').click()">Load file</button></div>
 <div id="flash"></div><div id="tip"></div>

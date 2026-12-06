@@ -587,14 +587,14 @@ function renderMarkets() {
 // ---------------------------------------------------------------- terminal: function keys, commands, help, universe, theme
 const go = v => { view = v; store.set('view', v); renderAll(); };
 const bt = t => { bottomTab = t; if (view !== 'trade') go('trade'); else { renderBottom(); renderFkeys(); } };
-const FK = [['1', 'MKTS', 'Markets overview', () => go('markets')], ['2', 'TRADE', 'Quote, chart, order book', () => go('trade')], ['3', 'CHARTS', '2x2 chart workspace', () => go('charts')],
-  ['4', 'POS', 'Positions, P&L, your auctions', () => bt('pos')], ['5', 'FLIP', 'Flip finder', () => bt('flip')], ['6', 'CRAFT', 'Craft today', () => bt('craft')],
-  ['7', 'SCRN', 'Screener', () => bt('scr')], ['8', 'T&S', 'Time and sales', () => bt('ts')], ['9', 'ALRT', 'Alerts', () => bt('alert')], ['0', 'LOGS', 'Logs', () => bt('logs')]];
+const FK = [['1', 'Markets', 'Markets overview', () => go('markets')], ['2', 'Trade', 'Quote, chart, order book', () => go('trade')], ['3', 'Charts', '2x2 chart workspace', () => go('charts')],
+  ['4', 'Positions', 'Positions, P&L, your auctions', () => bt('pos')], ['5', 'Flips', 'Flip finder', () => bt('flip')], ['6', 'Craft', 'Craft today', () => bt('craft')],
+  ['7', 'Screener', 'Screener', () => bt('scr')], ['8', 'Tape', 'Time and sales', () => bt('ts')], ['9', 'Alerts', 'Alerts', () => bt('alert')], ['0', 'Logs', 'Logs', () => bt('logs')]];
 function renderFkeys() {
   const on = k => (k === '1' && view === 'markets') || (k === '2' && view === 'trade' && !['pos', 'flip', 'craft', 'scr', 'ts', 'alert', 'logs'].includes(bottomTab)) || (k === '3' && view === 'charts') ||
     (view === 'trade' && { 4: 'pos', 5: 'flip', 6: 'craft', 7: 'scr', 8: 'ts', 9: 'alert', 0: 'logs' }[k] === bottomTab);
   $('#fkeys').innerHTML = FK.map(([k, lab, d]) => `<button data-fk="${k}" title="${esc(d)}" class="${on(k) ? 'on' : ''}"><kbd>${k}</kbd>${esc(lab)}</button>`).join('') +
-    `<button data-cmd="HELP" title="All keys and commands"><kbd>?</kbd>HELP</button>`;
+    `<span class="sp"></span><button data-cmd="HELP" title="All keys and commands"><kbd>/</kbd>Command <kbd>?</kbd>Help</button>`;
 }
 const CMDS = { MKTS: () => go('markets'), MARKETS: () => go('markets'), TRADE: () => go('trade'), CHARTS: () => go('charts'), POS: () => bt('pos'), FLIP: () => bt('flip'), CRAFT: () => bt('craft'),
   SCRN: () => bt('scr'), SCREEN: () => bt('scr'), TS: () => bt('ts'), TAPE: () => bt('ts'), ALRT: () => bt('alert'), ALERTS: () => bt('alert'), LOGS: () => bt('logs'), HEAT: () => bt('heat'),

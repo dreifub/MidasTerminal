@@ -3,6 +3,16 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v1.2.1 - 2026-12-06
+
+### Fixed
+- **Blizzard server hiccups** (`(502) Bad Gateway` on the commodities endpoint, seen on the first live run). The collector now **retries** server errors and timeouts up to 3 times (after 5 s and 20 s).
+- **Incomplete pulls are handled safely.** If an endpoint still fails, the collector saves what came back but **keeps the previous order book**, **skips the sales estimate** (so missing commodities aren't counted as "sold"), and doesn't mark the snapshot as done, so it pulls again 5 minutes later. The Logs tab shows `PARTIAL - retrying in 5 minutes`.
+- **Test output** names the items it checks (Runecloth, Silk Cloth, Black Lotus, Arcane Crystal) and says plainly when they're missing because the commodities endpoint failed.
+
+### Changed
+- **Screen menu moved to the top.** The 1-0 screen keys (Markets, Trade, Charts, Positions, Flips, Craft, Screener, Tape, Alerts, Logs) are now a slim menu bar under the title bar instead of a bar along the bottom, so nothing covers the data. The active screen is underlined in gold; keys 1-9 and 0 still work.
+
 ## v1.2.0 - 2026-12-06
 
 ### Live market data

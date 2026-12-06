@@ -113,6 +113,21 @@ function Get-Api($path, $token, $ns = 'dynamic', $ims = 0) {
   return $ser.DeserializeObject($body)
 }
 
+# retry transient server errors (5xx, timeouts, dropped connections) up to 3 attempts
+function Get-ApiRetry($path, $token, $ns = 'dynamic', $ims = 0) {
+  $wait = @(5, 20)
+  for ($try = 1; ; $try++) {
+    try { return Get-Api $path $token $ns $ims }
+    catch {
+      $m = $_.Exception.Message
+      $transient = $m -match '\(5\d\d\)|Bad Gateway|Service Unavailable|Gateway Timeout|timed out|connection was closed|underlying connection'
+      if (-not $transient -or $try -ge 3) { throw }
+      Log ("Retrying $path after: $m")
+      Start-Sleep -Seconds $wait[$try - 1]
+    }
+  }
+}
+
 # ---- collect ---------------------------------------------------------------------
 $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 $day = ([datetime]::Now.Date - [datetime]'2020-01-01').Days       # Midas day index (local days since 2020-01-01)
@@ -151,12 +166,12 @@ function Add-Listing([int]$id, [long]$unit, [long]$q) {
   if ($l.ContainsKey($unit)) { $l[$unit] += $q } else { $l[$unit] = $q }
 }
 
-$first = $true; $snapAt = [long]0
+$first = $true; $snapAt = [long]0; $partial = $false
 foreach ($house in $cfg.houses) {
   foreach ($kind in @('', '/commodities')) {
     $ims = if ($first -and -not $Test) { $state.lastMod } else { 0 }
-    try { $res = Get-Api "/data/wow/ruleset/$($cfg.ruleset)/auctions/$house$kind" $token 'dynamic' $ims }
-    catch { $m = "House $house$kind failed: $($_.Exception.Message)"; Log $m; Write-MTError 'collector' $m; $first = $false; continue }
+    try { $res = Get-ApiRetry "/data/wow/ruleset/$($cfg.ruleset)/auctions/$house$kind" $token 'dynamic' $ims }
+    catch { $m = "House $house$kind failed: $($_.Exception.Message)"; Log $m; Write-MTError 'collector' $m; $first = $false; $partial = $true; continue }
     if ($first) {
       $first = $false
       $snapAt = if ($script:ApiLastMod -gt 0) { [long]$script:ApiLastMod } else { [long]$now }
@@ -254,7 +269,7 @@ if ($loaded -is [System.Collections.IDictionary]) {
 $prevBook = Load-Json 'book.json'
 $sold = New-Object 'System.Collections.Generic.Dictionary[int,object]'
 $prevAt = [long]0
-if ($prevBook -is [System.Collections.IDictionary] -and $prevBook.ContainsKey('items') -and $state.lastPull -gt 0 -and ($now - $state.lastPull) -lt 6 * 3600) {
+if (-not $partial -and $prevBook -is [System.Collections.IDictionary] -and $prevBook.ContainsKey('items') -and $state.lastPull -gt 0 -and ($now - $state.lastPull) -lt 6 * 3600) {
   $prevAt = [long]$prevBook['at']
   foreach ($kv in $prevBook['items'].GetEnumerator()) {
     try {
@@ -315,7 +330,8 @@ foreach ($e in $tape) { if (-not $first2) { [void]$sb.Append(',') }; $first2 = $
 [void]$sb.Append(']'); $tapeJson = $sb.ToString()
 Save-Text (Join-Path $dataDir 'tape.json') $tapeJson
 
-# this snapshot's book (cheapest 40 levels) for the next diff
+# this snapshot's book (cheapest 40 levels) for the next diff - kept as it was when this pull is incomplete
+if (-not $partial) {
 $sb = New-Object System.Text.StringBuilder; [void]$sb.Append('{"at":').Append([string][long]$snapAt).Append(',"items":{'); $first2 = $true
 foreach ($id in $lad.Keys) {
   if (-not $first2) { [void]$sb.Append(',') }; $first2 = $false
@@ -325,6 +341,7 @@ foreach ($id in $lad.Keys) {
 }
 [void]$sb.Append('}}')
 Save-Text (Join-Path $dataDir 'book.json') $sb.ToString()
+}
 
 # ---- dashboard file ------------------------------------------------------------------
 # hourly series transposed per item: { id: [[snapIndex, low, units], ...] }
@@ -429,15 +446,20 @@ Save-Text (Join-Path $appDir 'item_names.js') ('window.MIDAS_NAMES = ' + $good.T
 
 Log ("names: {0} looked up, {1} not in the API" -f $fetched, $failed)
 if ($dropped) { $m = "Skipped $dropped damaged entries in the saved history (repaired)"; Log $m; Write-MTError 'collector' $m }
-$state.lastMod = $snapAt; $state.lastPull = $now; $state.lastCheck = $now; $state.checks = 0; Save-State
-Write-LastRun $true 'OK' ([ordered]@{ snapshotAt = [long]$snapAt; sales = [long]$sold.Count;  auctions = [long]$total; items = [long]$low.Count; snapshots = [long]$snaps.Count; namesFound = [long]$fetched; houses = (@($cfg.houses) -join ',') })
+if ($partial) {
+  $state.lastCheck = $now; Save-State      # snapshot not marked done: the next 5-minute run pulls it again
+  $m = 'Incomplete pull (an endpoint failed) - saved what came back, will retry in 5 minutes'; Log $m; Write-MTError 'collector' $m
+} else { $state.lastMod = $snapAt; $state.lastPull = $now; $state.lastCheck = $now; $state.checks = 0; Save-State }
+Write-LastRun (-not $partial) $(if ($partial) { 'PARTIAL - retrying in 5 minutes' } else { 'OK' }) ([ordered]@{ snapshotAt = [long]$snapAt; sales = [long]$sold.Count;  auctions = [long]$total; items = [long]$low.Count; snapshots = [long]$snaps.Count; namesFound = [long]$fetched; houses = (@($cfg.houses) -join ',') })
 Update-MTStatus
-Log ("OK  houses {0}  auctions {1}  items {2}  snapshots {3}" -f ($cfg.houses -join ','), $total, $low.Count, $snaps.Count)
+Log ("{4}  houses {0}  auctions {1}  items {2}  snapshots {3}" -f ($cfg.houses -join ','), $total, $low.Count, $snaps.Count, $(if ($partial) { 'PARTIAL' } else { 'OK' }))
 if ($Test) {
+  $probeNames = @{ 14047 = 'Runecloth'; 4306 = 'Silk Cloth'; 13468 = 'Black Lotus'; 12363 = 'Arcane Crystal'; 7076 = 'Essence of Earth'; 12808 = 'Essence of Undeath' }
   foreach ($probe in @(14047, 4306, 13468, 12363)) {
+    if (-not $low.ContainsKey($probe)) { Write-Host ("  {0} ({1}): not in this pull{2}" -f $probeNames[$probe], $probe, $(if ($partial) { ' - the commodities endpoint failed, it will retry' } else { '' })) -ForegroundColor Yellow }
     if ($low.ContainsKey($probe)) {
       $c = [long]$low[$probe]; $g = [math]::Floor($c / 10000); $sv = [math]::Floor($c / 100) % 100; $cp = $c % 100
-      Write-Host ("  item {0}: lowest {1}g {2}s {3}c, {4} listed" -f $probe, $g, $sv, $cp, $qty[$probe])
+      Write-Host ("  {0} ({1}): lowest {2}g {3}s {4}c, {5} listed" -f $probeNames[$probe], $probe, $g, $sv, $cp, $qty[$probe])
     }
   }
   Write-Host '  Compare those with the in-game AH. If they look like a different faction, change "houses" in config.json.'
