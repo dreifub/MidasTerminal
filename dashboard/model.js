@@ -531,6 +531,78 @@ MT.flips = function flips(S, metrics, opt = {}) {
   return out.sort((a, b) => b.profit - a.profit);
 };
 
+// ---------------------------------------------------------------- trading tools
+// recent daily stats from candles: 30-day average market value and units sold per day (7 days)
+MT.recent = function recent(it, last) {
+  const cs = (it && it.candles) || [];
+  const c30 = cs.filter(c => c.d > last - 30 && c.d <= last), c7 = cs.filter(c => c.d > last - 7 && c.d <= last);
+  const avg30 = c30.length ? c30.reduce((a, c) => a + (c.mv || c.c), 0) / c30.length : null;
+  const sold7 = c7.reduce((a, c) => a + (c.sold || 0), 0), soldDays = c7.filter(c => c.sold != null).length;
+  return { avg30, days30: c30.length, sold7, perDay: soldDays ? sold7 / Math.max(soldDays, 1) : null };
+};
+
+// what to relist an undercut auction at: 1c under the cheapest competitor, but never below the vendor
+// price and never chasing a competitor more than 20% under fair value (wait for them to sell out instead)
+MT.relist = function relist(a, metrics) {
+  const m = metrics[a.id], meta = MT.meta(a.id), floor = Math.max(meta && meta.sell ? Math.ceil(meta.sell / 0.95) : 1, 1);
+  if (!a.best || a.best >= a.price) return { action: 'ok' };
+  const fair = m ? m.fair : null;
+  if (fair && a.best < fair * 0.8) return { action: 'wait', why: 'cheapest is ' + Math.round((1 - a.best / fair) * 100) + '% under fair - let it sell out' };
+  const at = Math.max(a.best - 1, floor);
+  if (at >= a.price) return { action: 'ok' };
+  if (at === floor && a.best - 1 < floor) return { action: 'wait', why: 'undercut is below vendor price' };
+  return { action: 'relist', at };
+};
+
+// restock: crafts you know that sell, how many to make to cover `days` of sales, and the mats to buy
+MT.restock = function restock(S, metrics, crafts, days = 2, bookOf) {
+  const plan = [], need = {};
+  crafts.filter(c => c.known.length && c.profit > 0 && !c.cd).forEach(c => {
+    const r = MT.recent(S.items[c.id], S.last), rate = r.perDay;
+    if (!rate || rate <= 0) return;
+    const have = (S.hold[c.id] || {}).qty || 0, target = Math.ceil(rate * days), short = target - have;
+    if (short <= 0) return;
+    const n = Math.ceil(short / c.yieldAvg);
+    plan.push({ id: c.id, rate, have, target, crafts: n, make: Math.round(n * c.yieldAvg), profit: c.profit * n, per: c.profit, known: c.known, parts: c.parts });
+    c.parts.forEach(p => { need[p.id] = (need[p.id] || 0) + p.n * n; });
+  });
+  const buy = Object.entries(need).map(([id, units]) => {
+    const have = (S.hold[id] || {}).qty || 0, toBuy = Math.max(0, units - have);
+    let cost = 0, got = 0; const lv = bookOf ? bookOf(+id) : [];
+    for (const [p, q] of lv) { if (got >= toBuy) break; const t = Math.min(q, toBuy - got); got += t; cost += t * p; }
+    const m = metrics[id], vend = CR().vend[id];
+    if (got < toBuy) { const u = vend || (m && m.cur) || 0; cost += (toBuy - got) * u; }
+    return { id: +id, units, have, toBuy, cost, src: vend && (!m || vend <= m.cur) ? 'vendor' : 'AH', short: got < toBuy && !vend };
+  }).filter(b => b.units > 0).sort((a, b) => b.cost - a.cost);
+  return { plan: plan.sort((a, b) => b.profit - a.profit), buy };
+};
+
+// trading report from the Midas trade log: realized profit per sale against your average buy cost
+let nameIdx = null;   // item name -> ID, for trade-log entries Midas saved without an item ID
+MT.idByName = n => { if (!n) return null; if (!nameIdx) { nameIdx = {}; [window.MIDAS_ITEMS, window.MIDAS_NAMES].forEach(src => Object.entries(src || {}).forEach(([id, v]) => { if (v && v[0] && !nameIdx[v[0]]) nameIdx[v[0]] = +id; })); } return nameIdx[n] || null; };
+MT.report = function report(S, from, to) {
+  const T = (S.trades || []).map(t => t.id ? t : Object.assign({}, t, { id: MT.idByName(t.name) || ('n:' + (t.name || '?')) })), cost = {};
+  T.forEach(t => { if (t.kind === 'bought' && t.count > 0 && t.gross > 0) { const c = cost[t.id] || (cost[t.id] = { u: 0, g: 0 }); c.u += t.count; c.g += t.gross; } });
+  const avg = id => cost[id] ? cost[id].g / cost[id].u : null;
+  const inP = t => t.ts >= from && t.ts < to;
+  const sales = T.filter(t => t.kind === 'sold' && inP(t)).map(t => {
+    const a = avg(t.id), basis = a != null ? a * t.count : 0, net = t.net != null ? t.net : t.gross - (t.fee || 0);
+    return { ts: t.ts, id: t.id, name: t.name, count: t.count, gross: t.gross, fee: t.fee || 0, net, basis, farmed: a == null, profit: net - basis, char: (t.char || '').split('-')[0] };
+  });
+  const buys = T.filter(t => t.kind === 'bought' && inP(t));
+  const byItem = {};
+  sales.forEach(s => { const b = byItem[s.id] || (byItem[s.id] = { id: s.id, name: s.name, units: 0, n: 0, net: 0, basis: 0, profit: 0, farmed: s.farmed }); b.units += s.count; b.n++; b.net += s.net; b.basis += s.basis; b.profit += s.profit; });
+  const byCat = {};
+  Object.values(byItem).forEach(b => { const mt = MT.meta(b.id), k = mt ? (mt.cls || 'Other') : 'Other'; const c = byCat[k] || (byCat[k] = { cat: k, units: 0, net: 0, profit: 0, items: 0 }); c.units += b.units; c.net += b.net; c.profit += b.profit; c.items++; });
+  const sum = f => sales.reduce((a, s) => a + f(s), 0);
+  return {
+    sales, byItem: Object.values(byItem), byCat: Object.values(byCat),
+    tot: { gross: sum(s => s.gross), fee: sum(s => s.fee), net: sum(s => s.net), basis: sum(s => s.basis), profit: sum(s => s.profit), n: sales.length,
+      spentAH: buys.filter(b => b.src !== 'vendor').reduce((a, b) => a + b.gross, 0), spentVendor: buys.filter(b => b.src === 'vendor').reduce((a, b) => a + b.gross, 0),
+      returned: T.filter(t => t.kind === 'returned' && inP(t)).length },
+  };
+};
+
 // positions from holdings + your AH buy log
 MT.positions = function positions(S, metrics) {
   const buys = {};

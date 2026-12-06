@@ -35,6 +35,8 @@ let stars = store.get('stars', []), alerts = store.get('alerts', []);
 let sorts = Object.assign({ pos: 'value', flip: 'profit', scr: 'score', craft: 'best', de: 'profit' }, store.get('sorts', {}));
 let craftMode = store.get('craftMode', 'craft'), craftProfs = store.get('craftProfs', null), craftKnown = store.get('craftKnown', false);
 let fired = {};
+let palerts = store.get('palerts', []);   // profit alerts: { kind: 'flip' | 'de' | 'craft', id?: product, minP: copper, minRoi: 0-1 }
+let events = store.get('events', []);     // chart events: { d: day index, label }
 let wls = store.get('wls', null);
 if (!wls || !wls.lists) wls = { active: 'Main', lists: { Main: stars.slice() } };
 if (!wls.lists[wls.active]) wls.active = Object.keys(wls.lists)[0];
@@ -296,6 +298,19 @@ function drawChartOn(cv, id, o) {
     g.strokeStyle = css(c); g.lineWidth = 1.3; g.stroke(); g.lineWidth = 1;
   });
   if (cmp) { g.beginPath(); let st = false; cmp.forEach((v, i) => { if (v == null) return; const y = Y(v / cbase - 1); st ? g.lineTo(X(i), y) : (g.moveTo(X(i), y), st = true); }); g.strokeStyle = css('--cmp'); g.lineWidth = 1.8; g.stroke(); g.lineWidth = 1; }
+  // chart events (EVENT command / Alerts tab): dashed line at the first bar on or after the event day
+  if (events.length) {
+    const dayOf = r => daily ? r.t : MT.dayOfTs(r.t), d0 = dayOf(rows[0]), d1 = dayOf(rows[n - 1]);
+    g.save(); g.setLineDash([3, 4]); g.font = '10.5px Inter, Segoe UI, sans-serif';
+    events.filter(ev => ev.d >= d0 && ev.d <= d1).forEach((ev, k) => {
+      const i = rows.findIndex(r => dayOf(r) >= ev.d); if (i < 0) return;
+      const x = Math.round(X(i) - (daily ? slot / 2 : 0)) + .5;
+      g.strokeStyle = css('--gold'); g.globalAlpha = .7; g.beginPath(); g.moveTo(x, padT); g.lineTo(x, padT + plotH); g.stroke(); g.globalAlpha = 1;
+      const lb = ev.label.length > 22 ? ev.label.slice(0, 21) + '\u2026' : ev.label, tw = g.measureText(lb).width + 8, lx = Math.min(x + 3, W - padR - tw);
+      g.fillStyle = css('--p2'); g.fillRect(lx, padT + 2 + (k % 3) * 15, tw, 14); g.fillStyle = css('--gold'); g.fillText(lb, lx + 4, padT + 12 + (k % 3) * 15);
+    });
+    g.restore();
+  }
   const lastV = val(rows[n - 1].c), ly = Y(lastV);
   g.fillStyle = lineUp ? css('--up') : css('--dn'); g.fillRect(W - padR + 1, ly - 9, padR - 2, 18);
   g.fillStyle = '#06110b'; g.font = 'bold 11px Inter, Segoe UI, sans-serif'; g.fillText(asPct ? (lastV * 100).toFixed(1) + '%' : mtx(lastV), W - padR + 6, ly + 4);
@@ -370,6 +385,17 @@ function coverageHtml() {
     ${gl ? `<ul class="gaps">${gl}</ul>` : '<div class="up">No missed hours. &#10003;</div>'}
     <div class="hint">Blizzard keeps no history, so a missed hour is gone for good. Keep the PC awake and signed in (a locked screen is fine).</div></div>`;
 }
+// price around your chart events: average close the 7 days before vs. the 7 days after (or since, if fewer)
+function eventImpact() {
+  const it = S.items[sel]; if (!events.length || !it) return '';
+  const cs = it.candles, avg = a => a.length ? a.reduce((x, c) => x + c.c, 0) / a.length : null;
+  const rows = [...events].sort((a, b) => b.d - a.d).slice(0, 4).map(ev => {
+    const b = avg(cs.filter(c => c.d < ev.d && c.d >= ev.d - 7)), af = cs.filter(c => c.d >= ev.d && c.d < ev.d + 7), a = avg(af);
+    const v = b && a ? a / b - 1 : null;
+    return `<span title="${esc(ev.label)}: average price the 7 days before vs ${af.length < 7 ? 'the ' + af.length + ' day(s) since' : 'the 7 days after'}">${esc(ev.label.length > 24 ? ev.label.slice(0, 23) + '\u2026' : ev.label)} <span class="mut">${MT.dayDate(ev.d).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span></span><b>${v == null ? '<span class="mut">not enough data</span>' : pct(v)}</b>`;
+  }).join('');
+  return `<div class="ksh">AROUND YOUR EVENTS <span class="mut" style="font-weight:400">&middot; avg price 7d before vs after</span></div><div class="ks">${rows}</div>`;
+}
 // best time to buy / sell from the collector's weekday x hour profile (your PC's local time)
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const hr = h => (h % 12 || 12) + (h < 12 ? ' AM' : ' PM');
@@ -416,7 +442,7 @@ function renderSummary() {
       ${row('Days of supply', na(k.daysSupply, v => v.toFixed(1)))}
       ${row('Market value (cheapest 15%)', mvNow ? money(mvNow) : '<span class="mut">n/a</span>', 'Average price to buy the cheapest 15% of what is listed. One odd cheap or overpriced listing cannot move it, unlike the lowest price.')}
     </div>
-    ${bestTime()}
+    ${bestTime()}${eventImpact()}
     <div class="ksh">VALUATION</div><div class="ks">
       ${row('Fair value (14d median)', money(k.fair))}${row('Upside to fair', pct(k.upside))}${row('Trend / day', pct(m.slope))}${row('Supply vs average', pct(m.supply, true))}
     </div>
@@ -485,7 +511,7 @@ function farmList() {
   const rows = Object.keys(CAT).map(id => metrics[id]).filter(m => m && srcOn && srcOn[srcOf(m.id)]);
   return rows.sort((a, b) => farmSort === 'trend' ? b.heat - a.heat : b.score - a.score);
 }
-function renderBottom() { renderBottom0(); applySorts($('#bbody')); applyFlash($('#bbody')); renderFkeys(); }
+function renderBottom() { renderBottom0(); applySorts($('#bbody')); applyFlash($('#bbody')); restoreKf($('#bbody')); renderFkeys(); }
 function renderBottom0() {
   document.querySelectorAll('[data-bt]').forEach(b => b.classList.toggle('on', b.dataset.bt === bottomTab));
   const el = $('#bbody'); store.set('bt', bottomTab);
@@ -499,7 +525,9 @@ function renderBottom0() {
     const mine = (S.myAuctions || []).map(a => { const b = bookOf(a.id), best = b.length ? b[0][0] : null; const under = b.filter(l => l[0] < a.price).reduce((x, l) => x + l[1], 0); return Object.assign({ best, under }, a); });
     const undercut = mine.filter(a => a.under > 0);
     const sumbar = `<div class="bar"><span>Market value <b>${money(tot.v)}</b></span><span>Day P&amp;L <b class="${cls(tot.d)}">${money(tot.d)}</b></span><span>Unrealized <b class="${cls(tot.pl)}">${money(tot.pl)}</b></span><span title="Logged AH sales minus purchase cost (farmed items cost 0)">Realized (${salesN} sales) <b class="${cls(realized)}">${money(realized)}</b></span>${undercut.length ? `<span class="dn">&#9888; ${undercut.length} of your auctions undercut</span>` : (mine.length ? '<span class="up">Your auctions are cheapest</span>' : '')}</div>`;
-    const auct = mine.length ? `<div class="ph"><h3>Your auctions</h3><span class="mut" style="font-size:10.5px">listing prices from Midas (last login) vs the current book</span></div><table class="t"><thead><tr><th>Symbol</th><th class="l">Character</th><th>Units</th><th>Your price</th><th>Best ask</th><th>Units cheaper</th><th>Status</th></tr></thead><tbody>${mine.sort((a, b) => b.under - a.under).map(a => `<tr data-id="${a.id}"><td><span class="tk">${esc(tickOf(a.id))}</span> <span class="mut">${esc(nameOf(a.id))}</span></td><td class="l">${esc(a.char)}</td><td>${a.n}</td><td>${money(a.price)}</td><td>${a.best ? money(a.best) : '-'}</td><td>${a.under || '-'}</td><td>${a.under ? `<span class="dn">Undercut by ${money(a.price - a.best)}</span>` : '<span class="up">Cheapest</span>'}</td></tr>`).join('')}</tbody></table>` : '';
+    const auct = mine.length ? `<div class="ph"><h3>Your auctions</h3><span class="mut" style="font-size:10.5px">listing prices from Midas (last login) vs the current book</span></div><table class="t"><thead><tr><th>Symbol</th><th class="l">Character</th><th>Units</th><th>Your price</th><th>Best ask</th><th>Units cheaper</th><th>Status</th><th>Relist at</th></tr></thead><tbody>${mine.sort((a, b) => b.under - a.under).map(a => { const rl = MT.relist(a, metrics);
+      return `<tr data-id="${a.id}"><td><span class="tk">${esc(tickOf(a.id))}</span> <span class="mut">${esc(nameOf(a.id))}</span></td><td class="l">${esc(a.char)}</td><td>${a.n}</td><td>${money(a.price)}</td><td>${a.best ? money(a.best) : '-'}</td><td>${a.under || '-'}</td><td>${a.under ? `<span class="dn">Undercut by ${money(a.price - a.best)}</span>` : '<span class="up">Cheapest</span>'}</td>
+      <td>${rl.action === 'relist' ? `<b class="gold">${money(rl.at)}</b>` : rl.action === 'wait' ? `<span class="warn" title="${esc(rl.why)}">Wait</span> <span class="mut">${esc(rl.why)}</span>` : '<span class="mut">-</span>'}</td></tr>`; }).join('')}</tbody></table>` : '';
     el.innerHTML = sumbar + auct + `<div class="ph"><h3>Holdings</h3></div><table class="t"><thead><tr><th>Symbol</th><th>Qty</th><th>Where</th>${th('avg', 'Avg cost', 'pos')}<th>Last</th>${th('day', 'Day P&amp;L', 'pos')}${th('value', 'Mkt value', 'pos')}<th>Net (-5%)</th>${th('pnl', 'Unrealized', 'pos')}<th>Signal</th></tr></thead><tbody>
       ${P.map(p => { const [sg, sc] = MT.signal(p.m); const sell = p.m.vsFair > .1 ? 'Sell - above fair' : p.m.slope < -.02 ? 'Sell - falling' : null;
         return `<tr data-id="${p.id}"><td><span class="tk">${esc(tickOf(p.id))}</span> <span class="mut">${esc(nameOf(p.id))}</span></td><td>${p.qty.toLocaleString()}</td><td class="mut">${Object.entries(p.where).map(([w, q]) => w + ' ' + q).join(', ')}</td>
@@ -521,7 +549,17 @@ function renderBottom0() {
       <table class="t"><thead><tr><th>Symbol</th><th>Condition</th><th>Last</th><th>Status</th><th></th></tr></thead><tbody>
       ${alerts.map((a, i) => { const mm = metrics[a.id]; const hit = mm && (a.op === 'below' ? mm.cur <= a.price : mm.cur >= a.price);
         return `<tr data-id="${a.id}"><td><span class="tk">${esc(tickOf(a.id))}</span> <span class="mut">${esc(nameOf(a.id))}</span></td><td>${a.op} ${money(a.price)}</td><td>${mm ? money(mm.cur) : '-'}</td><td>${hit ? '<span class="warn">TRIGGERED</span>' : '<span class="mut">watching</span>'}</td><td><button class="btn2" data-delalert="${i}">Remove</button></td></tr>`; }).join('') || '<tr><td colspan="5" class="mut">No alerts yet.</td></tr>'}
-      ${Object.entries(M.farmAlerts || {}).map(([id, a]) => `<tr data-id="${id}"><td><span class="tk">${esc(tickOf(id))}</span> <span class="mut">${esc(nameOf(id))}</span></td><td>${esc(a.op)} ${money(a.price)}</td><td>${metrics[id] ? money(metrics[id].cur) : '-'}</td><td class="mut">set in game</td><td></td></tr>`).join('')}</tbody></table>`;
+      ${Object.entries(M.farmAlerts || {}).map(([id, a]) => `<tr data-id="${id}"><td><span class="tk">${esc(tickOf(id))}</span> <span class="mut">${esc(nameOf(id))}</span></td><td>${esc(a.op)} ${money(a.price)}</td><td>${metrics[id] ? money(metrics[id].cur) : '-'}</td><td class="mut">set in game</td><td></td></tr>`).join('')}</tbody></table>
+      <div class="ph"><h3>Profit alerts</h3><span class="mut" style="font-size:10.5px">fire when a flip, disenchant or craft makes at least this much</span></div>
+      <div class="bar"><select id="pk"><option value="flip">Any flip</option><option value="de">Any disenchant</option><option value="craftany">Any craft you know</option><option value="craft">Craft: ${esc(tickOf(sel))} ${esc(nameOf(sel))}</option></select>
+        <label class="mut">profit &ge; <input id="pmin" type="number" min="0" step="0.5" value="10" style="width:70px">g</label><label class="mut">ROI &ge; <input id="proi" type="number" min="0" step="5" value="20" style="width:60px">%</label>
+        <button class="btn" data-act="addpalert">Add profit alert</button><span class="mut">Or type <code>ALERT FLIP 20</code>, <code>ALERT DE 10</code>, <code>ALERT CRAFT 15</code>, <code>ALERT CRAFT MOON 15 30%</code></span></div>
+      <table class="t"><thead><tr><th class="l">Condition</th><th>Matches now</th><th class="l">Best right now</th><th>Status</th><th></th></tr></thead><tbody>
+      ${profitHits().map(x => `<tr${x.hits[0] ? ` data-id="${x.hits[0].id}"` : ''}><td class="l">${palertLabel(x.a)}</td><td>${x.hits.length}</td><td class="l">${x.hits[0] ? `<span class="tk">${esc(tickOf(x.hits[0].id))}</span> <span class="mut">${esc(nameOf(x.hits[0].id))}</span> <span class="up">+${money(x.hits[0].profit)}</span> <span class="mut">(${Math.round(x.hits[0].roi * 100)}%)</span>` : '<span class="mut">-</span>'}</td><td>${x.hits.length ? '<span class="warn">TRIGGERED</span>' : '<span class="mut">watching</span>'}</td><td><button class="btn2" data-delpalert="${x.i}">Remove</button></td></tr>`).join('') || '<tr><td colspan="5" class="mut">No profit alerts yet.</td></tr>'}</tbody></table>
+      <div class="ph"><h3>Chart events</h3><span class="mut" style="font-size:10.5px">drawn as lines on every daily chart; the Summary panel shows the price change around them</span></div>
+      <div class="bar"><input id="evd" type="date" value="${new Date().toISOString().slice(0, 10)}"><input id="evl" placeholder="e.g. Phase 3 launch, server reset" style="width:240px"><button class="btn" data-act="addevent">Add event</button><span class="mut">Or type <code>EVENT Phase 3</code> (today) or <code>EVENT 2026-12-01 Phase 3</code></span></div>
+      <table class="t"><thead><tr><th class="l">Date</th><th class="l">Event</th><th></th></tr></thead><tbody>
+      ${events.map((v, i) => [v, i]).sort((a, b) => b[0].d - a[0].d).map(([v, i]) => `<tr><td class="l">${MT.dayDate(v.d).toLocaleDateString()}</td><td class="l">${esc(v.label)}</td><td><button class="btn2" data-delevent="${i}">Remove</button></td></tr>`).join('') || '<tr><td colspan="3" class="mut">No events yet.</td></tr>'}</tbody></table>`;
   } else if (bottomTab === 'farm') {
     const rows = farmList().slice(0, 60);
     el.innerHTML = `<div class="bar"><div class="chips">${['drop', 'herb', 'mine', 'skin', 'fish'].map(s => `<button class="chip ${srcOn[s] ? 'on' : ''}" data-src="${s}">${SRC[s]}${M.profs[s] ? ' &#10003;' : ''}</button>`).join('')}</div>
@@ -537,12 +575,14 @@ function renderBottom0() {
       over: ['Oversold (RSI < 30)', m => MT.inU(m) && rsiOf(m.id) != null && rsiOf(m.id) < 30], ob: ['Overbought (RSI > 70)', m => MT.inU(m) && rsiOf(m.id) != null && rsiOf(m.id) > 70],
       value: ['Below fair + supply falling', m => m.days >= 3 && m.vsFair < -0.1 && m.supply < -0.15 && m.qty >= 3], high: ['New tracked high', m => MT.inU(m) && m.days >= 4 && m.cur >= m.hi],
       vol: ['Selling fast (est. sold 24h)', m => (sold[m.id] || 0) > 0, (a, b) => (sold[b.id] || 0) * b.cur - (sold[a.id] || 0) * a.cur],
+      under: ['Undervalued (30d, selling)', m => { const r = recentOf(m.id); const sp = r.perDay != null ? r.perDay : (sold[m.id] || 0); return r.avg30 && r.days30 >= 7 && m.cur < r.avg30 * 0.85 && sp >= 1 && m.qty >= 1; }, (a, b) => (a.cur / recentOf(a.id).avg30) - (b.cur / recentOf(b.id).avg30)],
       vend: ['Near vendor floor', m => { const mt = MT.meta(m.id); return m.qty >= 1 && mt && mt.sell > 0 && m.cur <= mt.sell * 1.15; }],
     };
+    const rcc = {}, recentOf = id => rcc[id] || (rcc[id] = MT.recent(S.items[id], S.last));
     const P = PRE[preset] || PRE.all;
     let rows = Object.values(metrics).filter(m => m.cur >= f.min * 10000 && m.qty >= f.qty && P[1](m) && (!f.q || (nameOf(m.id) + ' ' + tickOf(m.id)).toLowerCase().includes(f.q.toLowerCase())));
     rows.sort(P[2] || ((a, b) => (b[k] || 0) - (a[k] || 0))); const total = rows.length; rows = rows.slice(0, 1500);
-    const presetBar = `<div class="bar presets">${Object.entries(PRE).map(([key, v]) => `<button class="chip ${preset === key ? 'on' : ''}" data-pre="${key}">${v[0]}</button>`).join('')}${preset === 'over' || preset === 'ob' ? '<span class="mut">RSI needs 15+ days of data per item</span>' : ''}${preset === 'vol' && !S.tape ? '<span class="mut">needs hourly auto-tracking</span>' : ''}</div>`;
+    const presetBar = `<div class="bar presets">${Object.entries(PRE).map(([key, v]) => `<button class="chip ${preset === key ? 'on' : ''}" data-pre="${key}">${v[0]}</button>`).join('')}${preset === 'over' || preset === 'ob' ? '<span class="mut">RSI needs 15+ days of data per item</span>' : ''}${preset === 'vol' && !S.tape ? '<span class="mut">needs hourly auto-tracking</span>' : ''}${preset === 'under' ? '<span class="mut">15%+ below its 30-day average market value, with 7+ days of data and at least 1 sale a day - real buy candidates, not dead items</span>' : ''}</div>`;
     el.innerHTML = presetBar + `<div class="bar"><input id="sq" placeholder="Filter name / symbol" value="${esc(f.q)}"><label class="mut">Min price <input id="smin" type="number" min="0" step="0.1" value="${f.min || ''}" style="width:70px">g</label><label class="mut">Min listed <input id="sqty" type="number" min="0" value="${f.qty}" style="width:60px"></label><span class="mut">${total.toLocaleString()} match &middot; showing ${rows.length}</span></div>
       <table class="t"><thead><tr><th>Symbol</th>${th('cur', 'Last', 'scr')}${th('d1', 'Chg', 'scr')}${th('slope', 'Trend/d', 'scr')}${th('supply', 'Supply', 'scr')}${th('qty', 'Listed', 'scr')}${th('vsFair', 'vs fair', 'scr')}${th('days', 'Days', 'scr')}${th('score', 'Score', 'scr')}</tr></thead><tbody>
       ${rows.map(m => `<tr data-id="${m.id}"><td><span class="tk">${esc(tickOf(m.id))}</span> <span class="mut">${esc(nameOf(m.id))}</span></td><td>${money(m.cur)}</td><td>${pct(m.d1)}</td><td>${pct(m.slope)}</td><td>${pct(m.supply, true)}</td><td>${m.qty.toLocaleString()}</td><td>${pct(m.vsFair)}</td><td>${m.days}</td><td>${mtx(m.score)}</td></tr>`).join('')}</tbody></table>`;
@@ -558,7 +598,7 @@ function renderBottom0() {
     const PROFS = ['Alchemy', 'Blacksmithing', 'Leatherworking', 'Tailoring', 'Engineering', 'Cooking', 'First Aid', 'Mining', 'Enchanting'];
     const ranks = {}; (S.crafters || []).forEach(c => Object.entries(c.prof || {}).forEach(([p, r]) => { if (!ranks[p] || ranks[p] < r) ranks[p] = r; }));
     if (!craftProfs) { craftProfs = {}; PROFS.forEach(p => craftProfs[p] = !!ranks[p]); if (!Object.values(craftProfs).some(Boolean)) PROFS.forEach(p => craftProfs[p] = true); }
-    const modes = `<button class="tab ${craftMode === 'craft' ? 'on' : ''}" data-cm="craft">Crafting profit</button><button class="tab ${craftMode === 'de' ? 'on' : ''}" data-cm="de">Disenchant finder</button><button class="tab ${craftMode === 'ench' ? 'on' : ''}" data-cm="ench">Enchant costs</button>`;
+    const modes = `<button class="tab ${craftMode === 'craft' ? 'on' : ''}" data-cm="craft">Crafting profit</button><button class="tab ${craftMode === 'de' ? 'on' : ''}" data-cm="de">Disenchant finder</button><button class="tab ${craftMode === 'ench' ? 'on' : ''}" data-cm="ench">Enchant costs</button><button class="tab ${craftMode === 'restock' ? 'on' : ''}" data-cm="restock">Restock</button>`;
     const partsTip = parts => parts.map(p => `${p.n} x ${nameOf(p.id)}: ${p.unit == null ? 'no price' : mtx(p.unit) + ' (' + p.src + ')'}`).join('\n');
     if (craftMode === 'craft') {
       const minP = store.get('craftMin', 1);
@@ -570,6 +610,15 @@ function renderBottom0() {
         <table class="t"><thead><tr><th>Product</th><th class="l">Profession</th><th>Skill</th><th>Known by</th>${th('cost', 'Mats cost', 'craft')}${th('revenue', 'Sells for (net)', 'craft')}${th('profit', 'Profit', 'craft')}${th('roi', 'ROI', 'craft')}${th('avgQ', 'Avg listed', 'craft')}<th>Trend/d</th>${th('best', 'Score', 'craft')}</tr></thead><tbody>
         ${rows.slice(0, 1500).map(c => `<tr data-id="${c.id}" title="${esc(partsTip(c.parts))}"><td><span class="tk">${esc(tickOf(c.id))}</span> <span class="mut">${esc(nameOf(c.id))}</span>${c.yieldAvg > 1 ? ` <span class="mut">x${c.yieldAvg}</span>` : ''}${c.cd ? ' <span class="warn" title="Daily cooldown craft">CD</span>' : ''}</td><td class="l mut">${c.prof}</td><td>${c.yellow}</td><td>${c.known.length ? '<span class="up">&#10003; ' + esc(c.known.join(', ')) + '</span>' : '<span class="mut">-</span>'}</td>
           <td>${money(c.cost)}</td><td>${money(c.revenue)}</td><td class="${cls(c.profit)}">${money(c.profit)}</td><td class="${cls(c.roi)}">${(c.roi * 100).toFixed(0)}%</td><td>${Math.round(c.m.avgQ)}</td><td>${pct(c.m.slope)}</td><td>${mtx(c.best)}</td></tr>`).join('') || '<tr><td colspan="11" class="mut">No profitable crafts at these settings.</td></tr>'}</tbody></table>`;
+    } else if (craftMode === 'restock') {
+      const days = store.get('restockDays', 2), RS = MT.restock(S, metrics, MT.crafts(S, metrics, M.vendor), days, bookOf);
+      const totCost = RS.buy.reduce((a, b) => a + b.cost, 0), totProfit = RS.plan.reduce((a, p) => a + p.profit, 0);
+      el.innerHTML = `<div class="bar">${modes}</div><div class="bar"><span class="mut">Cover</span>${[1, 2, 3, 7].map(d => `<button class="chip ${days === d ? 'on' : ''}" data-rsd="${d}">${d} day${d > 1 ? 's' : ''}</button>`).join('')}<span class="mut">of sales for profitable recipes your characters know. Sales rate = estimated units sold per day (last 7 days). Stock counts bags, bank, mail and your auctions.</span>
+        <span class="sep"></span><span>Mats to buy <b>${money(totCost)}</b></span><span>Expected profit <b class="up">${money(totProfit)}</b></span></div>
+        <div class="ph"><h3>Craft</h3></div><table class="t"><thead><tr><th>Product</th><th>Sells/day</th><th>In stock</th><th>Target</th><th>Crafts</th><th>Makes</th><th>Profit each</th><th>Profit</th><th class="l">Known by</th></tr></thead><tbody>
+        ${RS.plan.map(p => `<tr data-id="${p.id}" title="${esc(partsTip(p.parts))}"><td><span class="tk">${esc(tickOf(p.id))}</span> <span class="mut">${esc(nameOf(p.id))}</span></td><td>${p.rate.toFixed(1)}</td><td>${p.have}</td><td>${p.target}</td><td>${p.crafts}</td><td>${p.make}</td><td>${money(p.per)}</td><td class="up">${money(p.profit)}</td><td class="l mut">${esc(p.known.join(', '))}</td></tr>`).join('') || `<tr><td colspan="9" class="mut">${S.api ? 'Nothing to restock: either stock covers the next ' + days + ' day(s), or no known profitable recipe has sales data yet.' : 'Needs auto-tracking (sales come from the Blizzard API feed).'}</td></tr>`}</tbody></table>
+        <div class="ph"><h3>Shopping list</h3><span class="mut" style="font-size:10.5px">mats needed minus what you hold; cost walks the current order book</span></div><table class="t"><thead><tr><th>Material</th><th>Needed</th><th>You have</th><th>Buy</th><th>Est. cost</th><th class="l">From</th></tr></thead><tbody>
+        ${RS.buy.map(b => `<tr data-id="${b.id}"><td><span class="tk">${esc(tickOf(b.id))}</span> <span class="mut">${esc(nameOf(b.id))}</span></td><td>${b.units}</td><td>${b.have}</td><td>${b.toBuy ? '<b>' + b.toBuy + '</b>' : '<span class="up">&#10003;</span>'}</td><td>${b.toBuy ? money(b.cost) : '-'}</td><td class="l mut">${b.toBuy ? b.src + (b.short ? ' <span class="warn">(not enough listed)</span>' : '') : 'have it'}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">-</td></tr>'}</tbody></table>`;
     } else if (craftMode === 'de') {
       const D = MT.disenchants(S, metrics, M.vendor); const k = sorts.de; D.sort((a, b) => b[k] - a[k]);
       el.innerHTML = `<div class="bar">${modes}</div><div class="bar"><span class="mut">Uncommon, rare and epic gear on the AH whose expected disenchant value (after the 5% cut on the mats) beats its price. Odds are the community-measured table Midas uses. Book from ${S.api ? 'the API, ' + ago(S.api.updated) : 'your last full Midas scan - check in game'}.</span></div>
@@ -591,6 +640,26 @@ function renderBottom0() {
       <div style="display:grid;grid-template-columns:1.6fr 1fr;gap:12px"><table class="t"><thead><tr><th>Time</th><th>Symbol</th><th>Units</th><th>Avg price</th><th>Value</th><th>vs fair</th></tr></thead><tbody>
       ${rows.map(t => { const m = metrics[t.id], avg = t.value / t.units; return `<tr data-id="${t.id}"><td class="mut">${new Date(t.ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</td><td><span class="tk">${esc(tickOf(t.id))}</span> <span class="mut">${esc(nameOf(t.id))}</span></td><td>${t.units.toLocaleString()}</td><td>${money(avg)}</td><td>${money(t.value)}</td><td>${m ? pct(avg / m.fair - 1) : '-'}</td></tr>`; }).join('')}</tbody></table>
       <table class="t"><thead><tr><th>Most traded (24h)</th><th>Units</th><th>Value</th><th>VWAP</th></tr></thead><tbody>${top.map(a => `<tr data-id="${a.id}"><td><span class="tk">${esc(tickOf(a.id))}</span> <span class="mut">${esc(nameOf(a.id))}</span></td><td>${a.units.toLocaleString()}</td><td>${money(a.value)}</td><td>${money(a.value / a.units)}</td></tr>`).join('')}</tbody></table></div>`;
+  } else if (bottomTab === 'rep') {
+    const per = store.get('repPeriod', '7'), now = Date.now() / 1000, D = 86400;
+    const P = { '7': ['Last 7 days', now - 7 * D, now + 1], 'p7': ['Previous 7 days', now - 14 * D, now - 7 * D], '30': ['Last 30 days', now - 30 * D, now + 1], 'all': ['All time', 0, now + 1] }[per] || ['Last 7 days', now - 7 * D, now + 1];
+    const R = MT.report(S, P[1], P[2]), t = R.tot, mg = t.net ? t.profit / t.net : 0;
+    const prev = per === '7' ? MT.report(S, now - 14 * D, now - 7 * D).tot : null;
+    const vs = prev && prev.n ? ` <span class="${cls(t.profit - prev.profit)}" title="vs the 7 days before">${t.profit >= prev.profit ? '&#9650;' : '&#9660;'} ${money(Math.abs(t.profit - prev.profit))}</span>` : '';
+    const top = [...R.sales].sort((a, b) => b.profit - a.profit), first = S.trades.length ? Math.min(...S.trades.map(x => x.ts)) : null;
+    const symOf = (id, name) => typeof id === 'number' || /^\d+$/.test(id) ? `<span class="tk">${esc(tickOf(id))}</span> <span class="mut">${esc(name || nameOf(id))}</span>` : `<span class="mut">${esc(name || '?')}</span>`;
+    const saleRow = x => `<tr${typeof x.id === 'number' ? ` data-id="${x.id}"` : ''}><td class="l">${new Date(x.ts * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' })}</td><td>${symOf(x.id, x.name)}</td><td>${x.count}</td><td>${money(x.net)}</td><td>${x.farmed ? '<span class="mut">farmed</span>' : money(x.basis)}</td><td class="${cls(x.profit)}">${money(x.profit)}</td><td class="l mut">${esc(x.char)}</td></tr>`;
+    el.innerHTML = `<div class="bar">${Object.entries({ '7': 'Last 7 days', 'p7': 'Previous 7 days', '30': 'Last 30 days', 'all': 'All time' }).map(([k, l]) => `<button class="chip ${per === k ? 'on' : ''}" data-rp="${k}">${l}</button>`).join('')}
+      <span class="mut">From your Midas trade log${first ? ' (since ' + new Date(first * 1000).toLocaleDateString() + ')' : ''}. Profit = what a sale brought in after the AH cut, minus your average buy price for that item; items you never bought count as farmed (cost 0).</span></div>
+      <div class="bar"><span>Sales <b>${t.n}</b></span><span>Gross <b>${money(t.gross)}</b></span><span>AH fees <b class="dn">${money(t.fee)}</b></span><span>Net <b>${money(t.net)}</b></span><span>Cost of goods <b>${money(t.basis)}</b></span>
+        <span>Realized profit <b class="${cls(t.profit)}">${money(t.profit)}</b>${vs}</span><span>Margin <b>${(mg * 100).toFixed(0)}%</b></span><span class="sep"></span><span class="mut">Spent: AH ${money(t.spentAH)} &middot; vendor ${money(t.spentVendor)} &middot; ${t.returned} listing${t.returned === 1 ? '' : 's'} came back unsold</span></div>
+      ${R.sales.length ? `<div class="repgrid"><div><div class="ph"><h3>By item</h3></div><table class="t"><thead><tr><th>Item</th><th>Sales</th><th>Units</th><th>Net</th><th>Cost</th><th>Profit</th><th>Margin</th></tr></thead><tbody>
+        ${R.byItem.sort((a, b) => b.profit - a.profit).map(b => `<tr${typeof b.id === 'number' ? ` data-id="${b.id}"` : ''}><td>${symOf(b.id, b.name)}</td><td>${b.n}</td><td>${b.units}</td><td>${money(b.net)}</td><td>${b.farmed ? '<span class="mut">farmed</span>' : money(b.basis)}</td><td class="${cls(b.profit)}">${money(b.profit)}</td><td>${b.net ? ((b.profit / b.net) * 100).toFixed(0) + '%' : '-'}</td></tr>`).join('')}</tbody></table></div>
+      <div><div class="ph"><h3>By category</h3></div><table class="t"><thead><tr><th class="l">Category</th><th>Items</th><th>Units</th><th>Net</th><th>Profit</th></tr></thead><tbody>
+        ${R.byCat.sort((a, b) => b.profit - a.profit).map(c => `<tr><td class="l">${esc(c.cat)}</td><td>${c.items}</td><td>${c.units}</td><td>${money(c.net)}</td><td class="${cls(c.profit)}">${money(c.profit)}</td></tr>`).join('')}</tbody></table>
+      <div class="ph"><h3>Best sales</h3></div><table class="t"><thead><tr><th class="l">Date</th><th>Item</th><th>Units</th><th>Net</th><th>Cost</th><th>Profit</th><th class="l">Character</th></tr></thead><tbody>${top.slice(0, 5).map(saleRow).join('')}</tbody></table>
+      <div class="ph"><h3>Worst sales</h3></div><table class="t"><thead><tr><th class="l">Date</th><th>Item</th><th>Units</th><th>Net</th><th>Cost</th><th>Profit</th><th class="l">Character</th></tr></thead><tbody>${top.length > 5 ? top.slice(-5).reverse().map(saleRow).join('') : '<tr><td colspan="7" class="mut">Needs more than 5 sales in this period.</td></tr>'}</tbody></table></div></div>`
+      : `<div class="hint" style="padding:12px">No AH sales in this period. Sales show up here after Midas logs them (it reads your AH sale mails).</div>`}`;
   } else if (bottomTab === 'logs') {
     const st = window.MIDAS_STATUS || {}, lr = st.lastRun, errs = allErrors();
     el.innerHTML = `<div class="bar"><b>Last collector run:</b> ${lr ? `${new Date(lr.ts * 1000).toLocaleString()} &middot; ${lr.ok ? '<span class="up">OK</span>' : '<span class="dn">FAILED</span> &middot; ' + esc(lr.msg || '')}${lr.ok ? ` &middot; ${(lr.auctions || 0).toLocaleString()} auctions, ${(lr.items || 0).toLocaleString()} items, ${lr.seconds}s` : ''} &middot; v${esc(lr.version || '?')}` : '<span class="mut">none yet (auto-tracking off, or the collector has not run)</span>'}
@@ -665,10 +734,24 @@ function renderFkeys() {
 }
 const CMDS = { MKTS: () => go('markets'), MARKETS: () => go('markets'), TRADE: () => go('trade'), CHARTS: () => go('charts'), POS: () => bt('pos'), FLIP: () => bt('flip'), CRAFT: () => bt('craft'),
   SCRN: () => bt('scr'), SCREEN: () => bt('scr'), TS: () => bt('ts'), TAPE: () => bt('ts'), ALRT: () => bt('alert'), ALERTS: () => bt('alert'), LOGS: () => bt('logs'), HEAT: () => bt('heat'),
-  ACCT: () => bt('acct'), FARM: () => bt('farm'), HELP: () => showHelp(), THEME: () => toggleTheme(), UNIV: () => toggleUniv() };
+  ACCT: () => bt('acct'), FARM: () => bt('farm'), REPORT: () => bt('rep'), REP: () => bt('rep'), EVENTS: () => bt('alert'), RESTOCK: () => { craftMode = 'restock'; store.set('craftMode', craftMode); bt('craft'); }, HELP: () => showHelp(), THEME: () => toggleTheme(), UNIV: () => toggleUniv() };
+function profitCmd(t) {   // ALERT FLIP 20 | ALERT DE 10 30% | ALERT CRAFT 15 | ALERT CRAFT MOON 15 30%
+  const m = t.match(/^ALERT\s+(FLIP|DE|CRAFT)\s+(?:(.+?)\s+)?([\d.]+)\s*G?(?:\s+([\d.]+)\s*%?)?$/i); if (!m) return false;
+  const kind = m[1].toUpperCase() === 'FLIP' ? 'flip' : m[1].toUpperCase() === 'DE' ? 'de' : 'craft';
+  let id = null; if (m[2]) { if (kind !== 'craft') return false; id = findItem(m[2]); if (!id) { flash('No match for ' + m[2]); return true; } id = +id; }
+  palerts.push({ kind, id, minP: toCopper(m[3]), minRoi: m[4] ? +m[4] / 100 : 0 }); store.set('palerts', palerts); checkAlerts();
+  flash(`Profit alert: ${PKIND[kind]}${id ? ' ' + tickOf(id) : ''} >= ${m[3]}g`); return true;
+}
+function eventCmd(t) {   // EVENT Phase 3 | EVENT 2026-12-01 Phase 3 | EVENT 12/1 Phase 3
+  const m = t.match(/^EVENT\s+(?:(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\s+)?(.+)$/i); if (!m) return false;
+  let dt = new Date(); if (m[1]) { if (m[1].includes('-')) { const [y, mo, d] = m[1].split('-').map(Number); dt = new Date(y, mo - 1, d); } else { const [mo, d, y] = m[1].split('/').map(Number); dt = new Date(y ? (y < 100 ? 2000 + y : y) : new Date().getFullYear(), mo - 1, d); } }
+  dt.setHours(0, 0, 0, 0); events.push({ d: Math.round((dt - new Date(2020, 0, 1)) / 864e5), label: m[2].trim() }); store.set('events', events);
+  if (view === 'trade') renderQuote(); else if (view === 'charts') renderCharts(); flash('Event added: ' + m[2].trim()); return true;
+}
 function runCommand(txt) {
   const t = txt.trim(), U = t.toUpperCase(); if (!t) return false;
   if (CMDS[U]) { CMDS[U](); return true; }
+  if (profitCmd(t) || eventCmd(t)) return true;
   let m = U.match(/^ALERT\s+(.+?)\s*([<>])\s*([\d.]+)\s*G?$/);
   if (m) { const id = findItem(m[1]); if (!id) { flash('No match for ' + m[1]); return true; } alerts.push({ id: +id, op: m[2] === '<' ? 'below' : 'above', price: toCopper(m[3]) }); store.set('alerts', alerts); checkAlerts(); flash(`Alert: ${tickOf(id)} ${m[2] === '<' ? 'below' : 'above'} ${m[3]}g`); return true; }
   m = t.match(/^WL\s+(.+)$/i);
@@ -689,11 +772,15 @@ function showHelp() {
     <tr><td><code>RUNE</code></td><td>Open a ticker (or type part of an item name)</td></tr>
     <tr><td><code>RUNE DES</code> / <code>BOOK</code> / <code>TKT</code> / <code>TS</code></td><td>Ticker + summary, order book, trade ticket, or its time &amp; sales</td></tr>
     <tr><td><code>ALERT RUNE &lt; 5</code></td><td>Price alert in gold (<code>&gt;</code> for above)</td></tr>
+    <tr><td><code>ALERT FLIP 20</code> / <code>ALERT DE 10</code> / <code>ALERT CRAFT MOON 15 30%</code></td><td>Profit alert: any flip, disenchant, or craft (any you know, or one product) making at least 20g (optional min ROI)</td></tr>
+    <tr><td><code>EVENT Phase 3</code> / <code>EVENT 2026-12-01 Reset</code></td><td>Mark an event on every chart (today, or a date); <code>EVENTS</code> lists them</td></tr>
+    <tr><td><code>REPORT</code> / <code>RESTOCK</code></td><td>Your trading report, or the restock shopping list</td></tr>
     <tr><td><code>WL Flips</code></td><td>Switch to (or create) the watchlist "Flips"</td></tr>
-    <tr><td><code>MKTS TRADE CHARTS POS FLIP CRAFT SCRN TS ALRT LOGS HEAT ACCT FARM</code></td><td>Jump to a screen</td></tr>
+    <tr><td><code>MKTS TRADE CHARTS POS FLIP CRAFT SCRN TS ALRT LOGS HEAT ACCT FARM REPORT</code></td><td>Jump to a screen</td></tr>
     <tr><td><code>UNIV</code></td><td>Universe filter: minimum price / listed / days for movers, ticker and screens</td></tr>
     <tr><td><code>THEME</code></td><td>Dark or Bloomberg amber</td></tr></table>
-    <p class="mut">Charts workspace: click a panel to make it active, then pick items from search - they load into the active panel. Click any column header in any table to sort.</p>`;
+    <p class="mut">Charts workspace: click a panel to make it active, then pick items from search - they load into the active panel. Click any column header in any table to sort.</p>
+    <h3 style="margin-top:14px">TABLES</h3><p class="mut"><b>&uarr; &darr;</b> move through the rows of the table you last clicked (the quote follows), <b>Enter</b> opens the item, <b>Esc</b> leaves the table. <b>Right-click</b> any row or ticker for quick actions: open, chart, watchlist, price alert, Wowhead, copy name.</p>`;
   $('#help').classList.add('show');
 }
 function toggleTheme() { theme = theme === 'bbg' ? 'dark' : 'bbg'; store.set('theme', theme); document.documentElement.dataset.theme = theme === 'bbg' ? 'bbg' : ''; renderAll(); }
@@ -797,20 +884,91 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('mousedown', e => { if (e.shiftKey && e.target.closest('table.t thead th')) e.preventDefault(); });   // no text selection on Shift+click
 
+// ---------------------------------------------------------------- table keyboard cursor + right-click menu
+let navTable = null, navId = null;
+const navOk = () => navTable && document.contains(navTable) && navTable.offsetParent && navTable.tBodies[0];
+function setKf(tr, noScroll) {
+  document.querySelectorAll('tr.kf').forEach(r => r.classList.remove('kf'));
+  if (!tr) { navTable = null; navId = null; return; }
+  tr.classList.add('kf'); navTable = tr.closest('table'); navId = +tr.dataset.id;
+  if (!noScroll) tr.scrollIntoView({ block: 'nearest' });
+}
+function restoreKf(root) {   // tables re-render when data arrives: keep the cursor on the same item
+  if (navId == null || !root || !navTable || document.contains(navTable)) return;
+  const tr = root.querySelector(`table.t tbody tr[data-id="${navId}"]`); if (tr) { tr.classList.add('kf'); navTable = tr.closest('table'); }
+}
+function hideMenu() { const m = $('#cmenu'); if (m) m.classList.remove('show'); }
+function openMenu(id, x, y) {
+  const L = wls.lists[wls.active] || [], inWl = L.includes(id), craftable = (window.MIDAS_CRAFT || { rec: [] }).rec.some(r => r[0] === id);
+  const it = [['open', 'Open in Trade', 'Enter'], ['chart', 'Chart in the active panel'], ['wl', (inWl ? 'Remove from ' : 'Add to ') + esc(wls.active)], ['alert', 'Set a price alert'],
+    ...(craftable ? [['palert', 'Craft profit alert']] : []), ['ts', 'Time &amp; sales'], ['wh', 'Open on Wowhead &#8599;'], ['copy', 'Copy name']];
+  const m = $('#cmenu');
+  m.innerHTML = `<div class="ch"><b>${esc(tickOf(id))}</b> ${esc(nameOf(id))}${metrics[id] ? ' &middot; ' + mtx(metrics[id].cur) : ''}</div>` + it.map(([k, l, kb]) => `<button data-cma="${k}" data-cid="${id}">${l}${kb ? `<kbd>${kb}</kbd>` : ''}</button>`).join('');
+  m.classList.add('show'); menuAt = Date.now();
+  const r = m.getBoundingClientRect(); m.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 6)) + 'px'; m.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 6)) + 'px';
+}
+function menuAct(k, id) {
+  const have = !!metrics[id];
+  if (k === 'open') { if (!have) { flash('No price data for ' + nameOf(id)); return; } sel = id; if (view !== 'trade') go('trade'); else select(id); }
+  else if (k === 'chart') { if (!have) { flash('No price data for ' + nameOf(id)); return; } slots[activeSlot] = id; store.set('slots', slots); sel = id; go('charts'); }
+  else if (k === 'wl') { const L = wls.lists[wls.active], i = L.indexOf(id); if (i >= 0) L.splice(i, 1); else L.push(id); saveWls(); renderWL(); flash((i >= 0 ? 'Removed from ' : 'Added to ') + wls.active); }
+  else if (k === 'alert' || k === 'palert') { if (!have) { flash('No price data for ' + nameOf(id)); return; } sel = id; bottomTab = 'alert'; if (view !== 'trade') go('trade'); else { renderWL(); renderQuote(); renderBottom(); }
+    setTimeout(() => { if (k === 'palert' && $('#pk')) { $('#pk').value = 'craft'; $('#pmin').focus(); } else if ($('#ap')) $('#ap').focus(); }, 30); }
+  else if (k === 'ts') { tsOnlySel = true; sel = id; bt('ts'); }
+  else if (k === 'wh') window.open('https://www.wowhead.com/classic/item=' + id, '_blank', 'noopener');
+  else if (k === 'copy') { const n = nameOf(id); try { navigator.clipboard.writeText(n).then(() => flash('Copied: ' + n), () => flash('Copy failed')); } catch (e) { flash('Copy failed'); } }
+}
+document.addEventListener('contextmenu', e => {
+  const el = e.target.closest('[data-id]'); if (!el || e.target.closest('input,textarea,select')) return;
+  const id = +el.dataset.id; if (!id) return;
+  e.preventDefault();
+  const tr = el.closest('table.t tbody tr[data-id]'); if (tr) setKf(tr, true);
+  openMenu(id, e.clientX, e.clientY);
+});
+let menuAt = 0; addEventListener('scroll', () => { if (Date.now() - menuAt > 250) hideMenu(); }, true); addEventListener('resize', hideMenu);   // ignore the scroll that brings the row into view
+
 // ---------------------------------------------------------------- alerts
+const PKIND = { flip: 'Flip', de: 'Disenchant', craft: 'Craft' };
+function palertLabel(a) { return `${PKIND[a.kind]}${a.kind === 'craft' ? (a.id ? ' ' + tickOf(a.id) : ' (any recipe you know)') : ''} profit &ge; ${mtx(a.minP)}${a.minRoi ? ', ROI &ge; ' + Math.round(a.minRoi * 100) + '%' : ''}`; }
+function profitHits() {
+  if (!palerts.length || !S) return [];
+  let F, D, C;
+  return palerts.map((a, i) => {
+    let h = [];
+    if (a.kind === 'flip') { F = F || MT.flips(S, metrics, { minRoi: 0.05 }); h = F.filter(f => metrics[f.id] && metrics[f.id].avgQ >= 3).map(f => ({ id: f.id, profit: f.profit, roi: f.roi })); }
+    else if (a.kind === 'de') { D = D || MT.disenchants(S, metrics, M.vendor); h = D.map(d => ({ id: d.id, profit: d.profit, roi: d.roi })); }
+    else { C = C || MT.crafts(S, metrics, M.vendor); h = C.filter(c => !c.cd && (a.id ? c.id === a.id : c.known.length)).map(c => ({ id: c.id, profit: c.profit, roi: c.roi })); }
+    h = h.filter(x => x.profit >= a.minP && x.roi >= (a.minRoi || 0)).sort((x, y) => y.profit - x.profit);
+    return { a, i, hits: h };
+  });
+}
+function undercutAuctions() {
+  return (S && S.myAuctions || []).map(a => { const b = bookOf(a.id).filter(l => l[0] < a.price); return b.length ? Object.assign({ best: b[0][0] }, a) : null; }).filter(Boolean);
+}
 function checkAlerts() {
   const hits = alerts.filter(a => { const m = metrics[a.id]; return m && (a.op === 'below' ? m.cur <= a.price : m.cur >= a.price); });
+  const ph = profitHits().filter(x => x.hits.length), uc = undercutAuctions();
   const bn = $('#banner');
-  if (!hits.length) { bn.style.display = 'none'; return; }
+  if (!hits.length && !ph.length && !uc.length) { bn.style.display = 'none'; return; }
   bn.style.display = 'block';
-  bn.innerHTML = '&#128276; ' + hits.map(a => `<b data-id="${a.id}" style="cursor:pointer">${esc(tickOf(a.id))}</b> ${a.op} ${mtx(a.price)} (now ${mtx(metrics[a.id].cur)})`).join(' &nbsp;&middot;&nbsp; ');
-  const fresh = hits.filter(a => !fired[a.id + a.op + a.price]); hits.forEach(a => fired[a.id + a.op + a.price] = 1);
+  bn.innerHTML = '&#128276; ' + [
+    ...hits.map(a => `<b data-id="${a.id}" style="cursor:pointer">${esc(tickOf(a.id))}</b> ${a.op} ${mtx(a.price)} (now ${mtx(metrics[a.id].cur)})`),
+    ...ph.map(x => `<b data-id="${x.hits[0].id}" style="cursor:pointer">${PKIND[x.a.kind]}: ${esc(tickOf(x.hits[0].id))} +${mtx(x.hits[0].profit)}</b> <span class="mut">(${Math.round(x.hits[0].roi * 100)}%)</span>${x.hits.length > 1 ? ` <span class="mut">+${x.hits.length - 1} more</span>` : ''}`),
+    ...(uc.length ? [`<b data-bt="pos" style="cursor:pointer">${uc.length} of your auctions undercut</b>`] : []),
+  ].join(' &nbsp;&middot;&nbsp; ');
+  const keys = [...hits.map(a => 'p' + a.id + a.op + a.price), ...ph.map(x => 'x' + x.i + ':' + x.hits[0].id)];
+  const fresh = keys.filter(k => !fired[k]); keys.forEach(k => fired[k] = 1);
+  if (fresh.length) beep();
   if (fresh.length && 'Notification' in window) {
     try {
-      const send = () => new Notification('Midas Terminal', { body: fresh.map(a => `${nameOf(a.id)} ${a.op} ${mtx(a.price)}`).join('\n') });
+      const send = () => new Notification('Midas Terminal', { body: bn.textContent.replace(/^\W+/, '').slice(0, 240) });
       if (Notification.permission === 'granted') send(); else if (Notification.permission !== 'denied') Notification.requestPermission().then(p => { if (p === 'granted') send(); });
     } catch (e) { /* not available here */ }
   }
+}
+
+function beep() {   // short two-tone chime when a new alert fires
+  try { const ac = new (window.AudioContext || window.webkitAudioContext)(); [880, 1320].forEach((f, i) => { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; g.gain.setValueAtTime(.06, ac.currentTime + i * .14); g.gain.exponentialRampToValueAtTime(.0001, ac.currentTime + i * .14 + .22); o.connect(g).connect(ac.destination); o.start(ac.currentTime + i * .14); o.stop(ac.currentTime + i * .14 + .25); }); } catch (e) { }
 }
 
 // ---------------------------------------------------------------- search
@@ -834,11 +992,14 @@ function select(id) { id = +id; if (!metrics[id]) return; sel = id; $('#qres').s
   if (view === 'charts') { slots[activeSlot] = id; store.set('slots', slots); renderCharts(); return; }
   if (view !== 'trade') { view = 'trade'; store.set('view', view); renderAll(); return; } renderWL(); renderQuote(); if (['alert'].includes(bottomTab)) renderBottom(); }
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-fk],[data-cmd],[data-slot],[data-stf],[data-open],[data-wlact],[data-pre],[data-cm],[data-cp],[data-view],[data-rt],[data-star],[data-id],[data-src],[data-fs],[data-tf],[data-ct],[data-ov],[data-lt],[data-bt],[data-sort],[data-act],[data-delalert]');
+  const t = e.target.closest('[data-fk],[data-cmd],[data-slot],[data-stf],[data-open],[data-wlact],[data-pre],[data-cm],[data-cp],[data-view],[data-rt],[data-star],[data-id],[data-src],[data-fs],[data-tf],[data-ct],[data-ov],[data-lt],[data-bt],[data-sort],[data-act],[data-delalert],[data-delpalert],[data-delevent],[data-rsd],[data-rp],[data-cma]');
   if (!e.target.closest('#univw')) $('#univ').classList.remove('show');
+  if (!e.target.closest('#cmenu')) hideMenu();
+  const ktr = e.target.closest('table.t tbody tr[data-id]'); if (ktr) setKf(ktr, true); else if (e.target.closest('#wl')) setKf(null);   // watchlist clicks give the arrows back to the watchlist
   if (e.target.id === 'help') { $('#help').classList.remove('show'); return; }
   if (!t) { if (!e.target.closest('#sw')) $('#qres').style.display = 'none'; return; }
   const ds = t.dataset;
+  if (ds.cma) { menuAct(ds.cma, +ds.cid); hideMenu(); return; }
   if (ds.fk) { const f = FK.find(x => x[0] === ds.fk); if (f) f[3](); return; }
   if (ds.cmd) { runCommand(ds.cmd); return; }
   if (ds.stf) { const [i, v] = ds.stf.split(':'); slotTf[+i] = v; activeSlot = +i; store.set('slotTf', slotTf); renderCharts(); return; }
@@ -864,6 +1025,15 @@ document.addEventListener('click', e => {
   if (ds.act === 'addalert') { const p = toCopper($('#ap').value); if (p > 0) { alerts.push({ id: sel, op: $('#aop').value, price: p }); store.set('alerts', alerts); checkAlerts(); renderBottom(); renderQuote(); flash('Alert added'); } return; }
   if (ds.act === 'nocmp') { cmpId = null; renderQuote(); return; }
   if (ds.cm) { craftMode = ds.cm; store.set('craftMode', craftMode); renderBottom(); return; }
+  if (ds.act === 'addpalert') { const k = $('#pk').value, minP = toCopper($('#pmin').value), roi = (+$('#proi').value || 0) / 100;
+    if (!(minP > 0)) { flash('Enter a minimum profit'); return; }
+    palerts.push({ kind: k === 'craftany' ? 'craft' : k, id: k === 'craft' ? sel : null, minP, minRoi: roi }); store.set('palerts', palerts); checkAlerts(); renderBottom(); flash('Profit alert added'); return; }
+  if (ds.delpalert != null) { palerts.splice(+ds.delpalert, 1); store.set('palerts', palerts); checkAlerts(); renderBottom(); return; }
+  if (ds.act === 'addevent') { const dv = $('#evd').value, lb = $('#evl').value.trim(); if (!dv || !lb) { flash('Pick a date and type a label'); return; }
+    const [y, mo, da] = dv.split('-').map(Number); events.push({ d: Math.round((new Date(y, mo - 1, da) - new Date(2020, 0, 1)) / 864e5), label: lb }); store.set('events', events); renderBottom(); if (view === 'trade') renderQuote(); flash('Event added'); return; }
+  if (ds.delevent != null) { events.splice(+ds.delevent, 1); store.set('events', events); renderBottom(); if (view === 'trade') renderQuote(); return; }
+  if (ds.rsd) { store.set('restockDays', +ds.rsd); renderBottom(); return; }
+  if (ds.rp) { store.set('repPeriod', ds.rp); renderBottom(); return; }
   if (ds.cp) { craftProfs[ds.cp] = !craftProfs[ds.cp]; store.set('craftProfs', craftProfs); renderBottom(); return; }
   if (ds.act === 'copylog') { const txt = mask(allErrors().map(e => `${new Date(e.ts * 1000).toLocaleString()} [${e.src}] ${e.msg}${e.hint ? ' | ' + e.hint : ''}`).join('\n')) || 'No errors'; try { navigator.clipboard.writeText(txt).then(() => flash('Log copied'), () => flash('Copy failed')); } catch (e) { flash('Copy failed'); } return; }
   if (ds.act === 'clearjs') { try { localStorage.removeItem('mt.jserr'); } catch (e) {} renderErrPill(); renderBottom(); return; }
@@ -899,6 +1069,21 @@ document.addEventListener('keydown', e => {
   }
   if (e.target.id === 'cmp' && e.key === 'Enter') { const id = findItem(e.target.value); if (id) { cmpId = +id; renderQuote(); } else flash('No match for ' + e.target.value); return; }
   if (document.activeElement.tagName === 'INPUT') return;
+  if ($('#cmenu').classList.contains('show')) {   // context menu open: arrows pick, Enter runs, Esc closes
+    const bs = [...document.querySelectorAll('#cmenu button')], i = bs.findIndex(b => b.classList.contains('on'));
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const j = (i + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length; bs.forEach((b, k) => b.classList.toggle('on', k === j)); return; }
+    if (e.key === 'Enter' && i >= 0) { e.preventDefault(); bs[i].click(); return; }
+    if (e.key === 'Escape') { hideMenu(); return; }
+  }
+  if (navOk() && ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', 'Enter', 'Escape'].includes(e.key)) {
+    const rows = [...navTable.tBodies[0].rows].filter(r => r.dataset.id && r.offsetParent), i = rows.findIndex(r => r.classList.contains('kf'));
+    if (e.key === 'Escape') { setKf(null); return; }
+    if (e.key === 'Enter') { e.preventDefault(); if (navId != null) { if (view !== 'trade') { sel = navId; go('trade'); } else select(navId); } return; }
+    const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10, Home: -1e9, End: 1e9 }[e.key];
+    const j = Math.max(0, Math.min(rows.length - 1, (i < 0 ? 0 : i + step))); e.preventDefault();
+    if (rows[j]) { setKf(rows[j]); if (view === 'trade' && metrics[navId]) { sel = navId; renderWL(); renderQuote(); } }
+    return;
+  }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     const ids = [...document.querySelectorAll('#wl .wr')].map(r => +r.dataset.id); const i = ids.indexOf(sel);
     const n = ids[Math.max(0, Math.min(ids.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]; if (n) { e.preventDefault(); select(n); }
@@ -983,4 +1168,5 @@ if (location.protocol === 'file:') {
   setInterval(() => { const s2 = document.createElement('script'); s2.src = 'status.js?t=' + Date.now(); s2.onload = () => { s2.remove(); renderErrPill(); if (bottomTab === 'logs' && view === 'trade') renderBottom(); }; s2.onerror = () => s2.remove(); document.body.appendChild(s2); }, 60000);
 }
 window.MTUI = { select, rebuild };
+window.MT_DEBUG = () => ({ S, metrics, wls, palerts, events, sel, checkAlerts, renderBottom });   // for testing / troubleshooting from the dev console
 })();

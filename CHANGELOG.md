@@ -3,6 +3,21 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v1.4.0 - 2026-12-06
+
+### New
+- **Profit alerts.** Get alerted when any **flip**, any **disenchant**, any **craft you know**, or one specific craft makes at least X gold (optional minimum ROI). Set them in the Alerts tab or type `ALERT FLIP 20`, `ALERT DE 10`, `ALERT CRAFT 15`, `ALERT CRAFT MOON 15 30%`. Hits show in the alert bar with the best match and how many more there are, with a short chime when a new one fires.
+- **Undercut watch with relist prices.** Positions > *Your auctions* now has a **Relist at** column: 1c under the cheapest competitor, never below the vendor price, and **Wait** (don't chase) when the undercutter is more than 20% under fair value. The alert bar shows how many of your auctions are undercut.
+- **Restock list** (Craft today > Restock, or `RESTOCK`). For profitable recipes your characters know: how many to craft to cover 1, 2, 3 or 7 days of sales, minus what you already hold (bags, bank, mail, auctions), plus a **shopping list** of mats with the cost from walking the current order book.
+- **Undervalued screener** preset: items 15%+ below their 30-day average market value, with 7+ days of data and at least one sale a day.
+- **Trading report** (new **Report** tab, or `REPORT`). Built from your Midas trade log for the last 7 days, previous 7 days, 30 days or all time: sales, AH fees, net, cost of goods, **realized profit** and margin (with the change vs. the week before), spending at the AH and vendors, listings that came back unsold, profit **by item** and **by category**, and your 5 best and worst sales. Items you never bought count as farmed (cost 0).
+- **Chart events.** Mark a date (`EVENT Phase 3`, `EVENT 2026-12-01 Server reset`, or the Alerts tab) and it's drawn as a line on every chart. The Summary panel shows the average price the 7 days before vs. after each event.
+- **Keyboard row navigation.** Click any table row, then use the arrow keys, Page Up/Down and Home/End to move (the quote follows), **Enter** opens the item, **Esc** leaves the table. The cursor stays on the same item when new data arrives.
+- **Right-click menu** on any row or ticker: open in Trade, chart in the active panel, add/remove from watchlist, set a price alert, craft profit alert, time & sales, Wowhead, copy name. Works with the arrow keys and Enter too.
+
+### Fixed
+- Trade-log sales that Midas saved without an item ID showed as `#undefined`. They're now matched to the item by name.
+
 ## v1.3.1 - 2026-12-06
 
 ### Fixed (audit)
