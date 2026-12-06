@@ -170,7 +170,7 @@ MT.buildModel = function buildModel(files, api) {
       const ts = api.hourlyTs;
       Object.entries(api.hourly || {}).forEach(([id, arr]) => {
         const it = S.items[id] || (S.items[id] = { daily: [], pts: [] });
-        arr.forEach(p => it.pts.push([ts[p[0]], p[1], p[2]]));
+        it.apiPts = arr.map(p => [ts[p[0]], p[1], p[2]]); it.apiPts.forEach(p => it.pts.push(p));
       });
       Object.entries(api.candles || {}).forEach(([id, days]) => {
         const it = S.items[id] || (S.items[id] = { daily: [], pts: [] });
@@ -319,8 +319,8 @@ MT.keyStats = function keyStats(id, S, m, IX) {
   const rsi = MT.rsi(cs)[n - 1], mac = MT.macd(cs)[n - 1], bb = MT.boll(cs)[n - 1];
   const atr = n >= 2 ? cs.slice(-14).reduce((a, c, i, arr) => a + (c.h - c.l), 0) / Math.min(14, n) / cur : null;
   // units that left the AH between hourly points in the last 24h (sold, cancelled or expired)
-  let cleared = null; const pts = it.pts.filter(p => p[0] > Date.now() / 1000 - 86400);
-  if (pts.length >= 6) { cleared = 0; for (let i = 1; i < pts.length; i++) { const d = pts[i - 1][2] - pts[i][2]; if (d > 0) cleared += d; } }
+  let cleared = null; const pts = (it.apiPts || []).filter(p => p[0] > Date.now() / 1000 - 86400);
+  if (pts.length >= 2) { cleared = 0; for (let i = 1; i < pts.length; i++) { const d = pts[i - 1][2] - pts[i][2]; if (d > 0) cleared += d; } }
   const book = S.book[id] || [], meta = MT.meta(id);
   const avgVol10 = (() => { const w = cs.slice(-10).filter(c => c.q); return w.length ? w.reduce((a, c) => a + c.q, 0) / w.length : null; })();
   // technical rating: each indicator votes buy (+1), sell (-1) or neutral

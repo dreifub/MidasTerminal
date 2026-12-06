@@ -37,8 +37,8 @@ Then:
 2. Paste the **Client Secret** and press Enter. Nothing appears while you paste it. That's normal, because the window hides it.
 3. Setup does one test pull and prints a few live prices, like:
    ```
-   item 14047: lowest 0.05g, 12843 listed
-   item 13468: lowest 13.99g, 531 listed
+   item 14047: lowest 0g 4s 85c, 12843 listed
+   item 13468: lowest 13g 99s 0c, 531 listed
    ```
    (14047 = Runecloth, 4306 = Silk Cloth, 13468 = Black Lotus, 12363 = Arcane Crystal)
 4. **Check those against your in-game auction house.** If they match, you're done.

@@ -294,7 +294,10 @@ Log ("names: {0} looked up, {1} not in the API" -f $fetched, $failed)
 Log ("OK  houses {0}  auctions {1}  items {2}  snapshots {3}" -f ($cfg.houses -join ','), $total, $low.Count, $snaps.Count)
 if ($Test) {
   foreach ($probe in @(14047, 4306, 13468, 12363)) {
-    if ($low.ContainsKey($probe)) { Write-Host ("  item {0}: lowest {1:N2}g, {2} listed" -f $probe, ($low[$probe] / 10000), $qty[$probe]) }
+    if ($low.ContainsKey($probe)) {
+      $c = [long]$low[$probe]; $g = [math]::Floor($c / 10000); $sv = [math]::Floor($c / 100) % 100; $cp = $c % 100
+      Write-Host ("  item {0}: lowest {1}g {2}s {3}c, {4} listed" -f $probe, $g, $sv, $cp, $qty[$probe])
+    }
   }
   Write-Host '  Compare those with the in-game AH. If they look like a different faction, change "houses" in config.json.'
 }
