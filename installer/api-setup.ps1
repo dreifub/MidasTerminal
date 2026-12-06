@@ -7,10 +7,13 @@ if (-not $Schedule) {
 Write-Host ''
 Write-Host '  MIDAS TERMINAL - hourly auto-tracking' -ForegroundColor Yellow
 Write-Host '  Pulls your auction house from Blizzard''s official API every hour - no in-game scanning needed.'
-Write-Host '  You need a free Battle.net developer client (2 minutes):'
-Write-Host '    1. Go to https://develop.battle.net/access/clients and sign in'
-Write-Host '    2. Create Client - any name, Redirect URL and Service URL can be http://localhost, intended use "personal AH tracker"'
-Write-Host '    3. Copy the Client ID and Client Secret into the prompts below'
+Write-Host '  You need your own free Battle.net developer client (about 5 minutes, one time):'
+Write-Host '    1. Go to https://develop.battle.net/access/clients and sign in with your Battle.net account'
+Write-Host '    2. Create Client: a unique name (e.g. MidasTerminal-YourName), leave Redirect URLs blank,'
+Write-Host '       tick "I do not have a service URL", Intended Use: personal AH price tracker'
+Write-Host '    3. Paste the Client ID and Client Secret below'
+Write-Host '  Full guide: https://github.com/dreifub/MidasTerminal/blob/main/docs/API-SETUP.md'
+Write-Host '  Keep the secret private - only paste it here. If it leaks, click Generate New Secret and run this again.' -ForegroundColor DarkYellow
 & (Join-Path $here 'collector.ps1') -Setup
 if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
   Write-Host '  The test pull failed - see the message above. Run "Midas Terminal - API setup" again to retry.' -ForegroundColor Red

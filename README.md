@@ -23,6 +23,8 @@ To uninstall, run `Uninstall.bat`. That removes the dashboard and shortcuts. Del
 
 ## Hourly auto-tracking (no in-game scans)
 
+**Step-by-step setup guide: [docs/API-SETUP.md](docs/API-SETUP.md).** Each person uses their own free Battle.net developer key, which takes about 5 minutes. Never share your Client Secret.
+
 WoW Forever auction data is available from Blizzard's official API: namespace `dynamic-forever-us`, `/data/wow/ruleset/{id}/auctions/{house}`. The installer offers to set this up, and you can also run **Midas Terminal - API setup** from the Start menu later.
 
 1. Create a free client at https://develop.battle.net/access/clients. Any name works, and you can use `http://localhost` for the URLs.

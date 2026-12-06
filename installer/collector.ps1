@@ -37,8 +37,6 @@ foreach ($k in @('region', 'ruleset', 'houses')) {
 # ---- setup ---------------------------------------------------------------------
 if ($Setup) {
   Write-Host ''
-  Write-Host '  Battle.net API key (free): https://develop.battle.net/access/clients -> Create Client' -ForegroundColor Yellow
-  Write-Host '  Any name works; leave Redirect URLs empty; Service URL can be http://localhost'
   Write-Host ''
   $id = (Read-Host '  Client ID').Trim()
   $sec = Read-Host '  Client Secret' -AsSecureString
@@ -80,7 +78,12 @@ function Get-Api($path, $token, $ns = 'dynamic') {
 # ---- collect ---------------------------------------------------------------------
 $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 $day = ([datetime]::Now.Date - [datetime]'2020-01-01').Days       # Midas day index (local days since 2020-01-01)
-try { $token = Get-Token } catch { Log ('Login to the Battle.net API failed: ' + $_.Exception.Message); exit 2 }
+try { $token = Get-Token } catch {
+  $msg = $_.Exception.Message
+  Log ('Login to the Battle.net API failed: ' + $msg)
+  if ($msg -match '401') { Log 'The Client ID or Secret is wrong, or the client changed in the last 10 minutes. Copy both again from https://develop.battle.net/access/clients and rerun API setup.' }
+  exit 2
+}
 
 # per item: low unit price, units, auctions, and price ladder (price -> units)
 $low = New-Object 'System.Collections.Generic.Dictionary[int,long]'

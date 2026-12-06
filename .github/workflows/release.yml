@@ -17,7 +17,7 @@ jobs:
           V="v$(tr -d '[:space:]' < VERSION)"
           echo "V=$V" >> "$GITHUB_ENV"
           mkdir -p dist/MidasTerminal
-          cp -r addon dashboard installer Install.bat Uninstall.bat README.md dist/MidasTerminal/
+          cp -r addon dashboard installer docs Install.bat Uninstall.bat README.md dist/MidasTerminal/
           cd dist && zip -r "MidasTerminal-$V.zip" MidasTerminal
       - name: Publish release
         env:
@@ -26,4 +26,4 @@ jobs:
           gh release delete "$V" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$V" "dist/MidasTerminal-$V.zip" --target "$GITHUB_SHA" \
             --title "Midas Terminal $V" \
-            --notes "Download **MidasTerminal-$V.zip** below, unzip it, and double-click **Install.bat**. See the README for setup and hourly auto-tracking."
+            --notes "Download **MidasTerminal-$V.zip** below, unzip it, and double-click **Install.bat**. For hourly auto-tracking you need your own free Battle.net API key: follow [docs/API-SETUP.md](https://github.com/dreifub/MidasTerminal/blob/main/docs/API-SETUP.md). Never share your Client Secret."

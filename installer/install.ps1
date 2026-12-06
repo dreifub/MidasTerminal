@@ -82,6 +82,7 @@ if ($cfg.PSObject.Properties.Name -contains 'clientId') {
   & (Join-Path $home2 'api-setup.ps1') -Schedule
 } else {
   Write-Host '  Optional: hourly auto-tracking pulls your AH from Blizzard''s API so you don''t have to scan in game.'
+  Write-Host '  It needs your own free Battle.net developer key - guide: https://github.com/dreifub/MidasTerminal/blob/main/docs/API-SETUP.md'
   $ans = Read-Host '  Set it up now? You need a free Battle.net developer key (Y/n)'
   if ($ans -notmatch '^[nN]') { & (Join-Path $home2 'api-setup.ps1') }
   else { Write-Host '  Skipped. Run "Midas Terminal - API setup" from the Start menu any time.' }
