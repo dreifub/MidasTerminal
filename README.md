@@ -7,7 +7,7 @@ A trading-platform-style market dashboard and an in-game farm advisor for the [M
 | Part | What it does |
 |---|---|
 | **MidasFarm** (`addon/MidasFarm`) | In-game addon. Reads your Midas scans through `MidasAPI`, scores every farmable item by price, trend and supply, and tells you what to farm today. It only shows the sources your professions can gather (Herbalism, Mining, Skinning, Fishing), and mob drops are always on. Type `/farm`. |
-| **Midas Terminal** (`dashboard`) | A trading terminal for the AH. It has sector indices (cloth, herbs, ore, leather, elementals, fish) and a watchlist with sparklines. Charts come as candlesticks or a line, with MA 7, MA 20, a fair-price line, an item-vs-item compare and volume. You also get a Level 2 order book with a depth chart, a trade ticket (cost, 5% or 15% cut, profit, break-even) and Positions with P&L. The bottom tabs cover a flip finder, price alerts, farm picks, a screener, a heatmap and account history. Every item gets a ticker symbol, such as RUNE for Runecloth. |
+| **Midas Terminal** (`dashboard`) | A trading terminal for the AH. It has sector indices (cloth, herbs, ore, leather, elementals, fish) and a watchlist with sparklines. Charts come as candlesticks or a line, with MA 7, MA 20, a fair-price line, an item-vs-item compare and volume. You also get a Level 2 order book with a depth chart, a trade ticket (cost, 5% or 15% cut, profit, break-even) and Positions with P&L. The bottom tabs cover a flip finder, price alerts, farm picks, a screener, a heatmap and account history. Every item gets a ticker symbol, such as RUNE for Runecloth. The **Markets** page shows index cards, market breadth, sector performance, top movers and an unusual-activity feed. The **Summary** panel is a stock-style quote page: performance (1D, 5D, 1M, 3M), price ranges, ask × size, vendor floor, volume, average volume, listed value (market cap), units cleared in 24h, days of supply, volatility, beta, ATR, RSI, MACD, Bollinger, a technical rating and item details. |
 | **Auto-tracking** (`installer/collector.ps1`) | Optional. Every hour it pulls your faction's auction house from Blizzard's official Game Data API, so you get hourly prices, daily candles and a fresh order book without scanning in game. |
 
 ## Install (Windows)
@@ -54,6 +54,10 @@ Each item gets these numbers, based on the last 14 days of scans:
 - **Hottest trend** sorts by momentum and falling supply, ignoring price level.
 
 Trends need data. With only a few days of scans, the numbers are rough, and they get better the more often you scan.
+
+## Item names
+
+`dashboard/items.js` holds names, quality, type, vendor price and item level for Classic item IDs. It comes from [wow-classic-items](https://github.com/nexus-devs/wow-classic-items) (MIT, see `dashboard/ITEMS_LICENSE.md`). Items added in WoW Forever (IDs above 200,000) get their names two ways: the collector looks them up through the Battle.net API, and MidasFarm saves names in game as you play. Until then they show as `Item 12345`.
 
 ## Development
 

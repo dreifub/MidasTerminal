@@ -68,12 +68,12 @@ function Get-Token {
   $resp = [Text.Encoding]::UTF8.GetString($wc.UploadValues('https://oauth.battle.net/token', 'POST', $form))
   return $ser.DeserializeObject($resp)['access_token']
 }
-function Get-Api($path, $token) {
+function Get-Api($path, $token, $ns = 'dynamic') {
   $wc = New-Object System.Net.WebClient
   $wc.Encoding = [Text.Encoding]::UTF8
   $wc.Headers.Add('Authorization', "Bearer $token")
   $wc.Headers.Add('Accept-Encoding', 'identity')
-  $url = "https://$($cfg.region).api.blizzard.com$path" + $(if ($path.Contains('?')) { '&' } else { '?' }) + "namespace=dynamic-forever-$($cfg.region)&locale=en_US"
+  $url = "https://$($cfg.region).api.blizzard.com$path" + $(if ($path.Contains('?')) { '&' } else { '?' }) + "namespace=$ns-forever-$($cfg.region)&locale=en_US"
   return $ser.DeserializeObject($wc.DownloadString($url))
 }
 
@@ -201,6 +201,38 @@ $target = Join-Path $appDir 'api_data.js'
 [IO.File]::WriteAllText("$target.tmp", $js, (New-Object System.Text.UTF8Encoding($false)))
 Move-Item -Force "$target.tmp" $target
 
+# ---- item names for new Forever items (IDs the bundled Classic list doesn't have) ----------------
+$names = Load-Json 'names.json' $null
+if (-not $names) { $names = New-Object 'System.Collections.Generic.Dictionary[string,object]' }
+$QI = @{ POOR = 0; COMMON = 1; UNCOMMON = 2; RARE = 3; EPIC = 4; LEGENDARY = 5; ARTIFACT = 6; HEIRLOOM = 7 }
+$fetched = 0; $failed = 0
+foreach ($id in $low.Keys) {
+  if ($id -lt 25000) { continue }
+  $k = [string]$id
+  if ($names.ContainsKey($k)) {
+    $e = $names[$k]
+    if ($e[0] -ne $null -or ($now - [long]$e[1]) -lt 3 * 86400) { continue }   # known, or a recent miss
+  }
+  if ($fetched + $failed -ge 400) { break }
+  try {
+    $it = Get-Api "/data/wow/item/$id" $token 'static'
+    $q = 1; if ($it['quality'] -and $QI.ContainsKey([string]$it['quality']['type'])) { $q = $QI[[string]$it['quality']['type']] }
+    $cls = if ($it['item_class']) { [string]$it['item_class']['name'] } else { '' }
+    $sub = if ($it['item_subclass']) { [string]$it['item_subclass']['name'] } else { '' }
+    $names[$k] = [object[]]@([string]$it['name'], $q, $cls, $sub, [long]$it['sell_price'], [int]$it['level'], [int]$it['required_level'])
+    $fetched++
+  } catch {
+    $names[$k] = [object[]]@($null, $now); $failed++
+  }
+}
+if ($fetched -or $failed) { Save-Json 'names.json' $names }
+$good = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+foreach ($kv in $names.GetEnumerator()) { if ($kv.Value[0] -ne $null) { $good[$kv.Key] = $kv.Value } }
+$nt = Join-Path $appDir 'item_names.js'
+[IO.File]::WriteAllText("$nt.tmp", 'window.MIDAS_NAMES = ' + $ser.Serialize($good) + ';', (New-Object System.Text.UTF8Encoding($false)))
+Move-Item -Force "$nt.tmp" $nt
+
+Log ("names: {0} looked up, {1} not in the API" -f $fetched, $failed)
 Log ("OK  houses {0}  auctions {1}  items {2}  snapshots {3}" -f ($cfg.houses -join ','), $total, $low.Count, $snaps.Count)
 if ($Test) {
   foreach ($probe in @(14047, 4306, 13468, 12363)) {

@@ -84,6 +84,20 @@ table.t{width:100%;border-collapse:collapse}.t th{position:sticky;top:0;backgrou
 body.drag::after{content:"Drop Midas.lua / MidasFarm.lua";position:fixed;inset:10px;border:2px dashed var(--gold);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:20px;background:#07090ddd;z-index:50}
 #flash{position:fixed;bottom:16px;left:50%;transform:translate(-50%,80px);background:var(--p2);border:1px solid var(--gold);padding:7px 14px;border-radius:6px;transition:.3s;z-index:45}#flash.show{transform:translate(-50%,0)}
 #tip{position:fixed;display:none;background:#000d;border:1px solid var(--ln);border-radius:4px;padding:6px 8px;font-size:11.5px;pointer-events:none;z-index:35;white-space:nowrap}
+#nav{display:flex;gap:2px}#nav .tab{font-weight:600}
+#perf{display:flex;gap:1px;background:var(--ln);border-bottom:1px solid var(--ln)}#perf div{flex:1;background:var(--p);padding:4px 10px;font-size:11px;color:var(--mut)}#perf b{display:block;font-size:12.5px}
+.ks{display:grid;grid-template-columns:1fr auto;gap:0 10px;padding:4px 10px}.ks span{color:var(--mut);padding:3px 0;border-bottom:1px solid #121821}.ks b{font-weight:600;text-align:right;padding:3px 0;border-bottom:1px solid #121821}
+.ksh{padding:8px 10px 2px;font-size:10.5px;letter-spacing:.1em;color:var(--gold);font-weight:700}
+.gauge{margin:6px 10px;height:8px;border-radius:4px;background:linear-gradient(90deg,var(--dn),#5a6170 50%,var(--up));position:relative}.gauge i{position:absolute;top:-4px;width:3px;height:16px;background:#fff;border-radius:2px}
+.rating{display:flex;justify-content:space-between;padding:0 10px;font-size:10.5px;color:var(--mut)}
+#markets{flex:1;overflow:auto;background:var(--bg);padding:10px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;align-content:start}
+.card{background:var(--p);border:1px solid var(--ln);border-radius:6px;min-width:0}.card h4{margin:0;padding:8px 10px;font-size:10.5px;letter-spacing:.1em;color:var(--mut);border-bottom:1px solid var(--ln)}
+.icard{padding:8px 10px;cursor:default}.icard canvas{width:100%;height:60px;display:block;margin-top:4px}
+.span2{grid-column:span 2}.span4{grid-column:1/-1}
+.brd{display:flex;height:14px;border-radius:3px;overflow:hidden;margin:8px 10px}.brd span{display:block}
+.secbar{display:grid;grid-template-columns:90px 1fr 60px;gap:8px;align-items:center;padding:4px 10px}.secbar .trk{height:8px;background:var(--p2);position:relative;border-radius:2px}.secbar .trk i{position:absolute;top:0;bottom:0;border-radius:2px}
+.news{padding:6px 10px;border-bottom:1px solid #121821;cursor:pointer}.news:hover{background:#ffffff05}.news small{color:var(--mut);display:block}
+@media (max-width:1150px){#markets{grid-template-columns:1fr 1fr}.span4{grid-column:1/-1}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media (max-width:1150px){body{overflow:auto}main{grid-template-columns:240px minmax(0,1fr);grid-template-rows:auto}#right{grid-column:1/-1}#center{min-height:480px}#bottom{min-height:360px}}
 </style>
@@ -91,6 +105,7 @@ body.drag::after{content:"Drop Midas.lua / MidasFarm.lua";position:fixed;inset:1
 <body>
 <div id="top">
   <div class="logo">MIDAS <b>TERMINAL</b></div>
+  <nav id="nav"><button class="tab" data-view="markets">Markets</button><button class="tab" data-view="trade">Trade</button></nav>
   <select id="scope" title="Market"></select>
   <div id="sw"><input id="q" placeholder="Symbol or item name   ( / )" autocomplete="off" spellcheck="false"><div id="qres"></div></div>
   <span class="pill" id="feed"><i class="dot"></i><span>No data</span></span>
@@ -101,32 +116,35 @@ body.drag::after{content:"Drop Midas.lua / MidasFarm.lua";position:fixed;inset:1
 </div>
 <div id="banner"></div>
 <div id="idx"></div>
-<main>
+<main id="trade">
   <section class="pane" id="left">
     <div class="ph"><button class="tab on" data-lt="watch">Watchlist</button><button class="tab" data-lt="gain">Gainers</button><button class="tab" data-lt="lose">Losers</button><button class="tab" data-lt="sq">Squeeze</button><button class="tab" data-lt="act">Active</button></div>
     <div class="scroll" id="wl"></div>
   </section>
   <section class="pane" id="center">
     <div id="qhead"></div>
+    <div id="perf"></div>
     <div id="tools"></div>
     <div class="chart" id="chartbox"><canvas id="chart"></canvas><div id="legend"></div></div>
-    <div id="stats"></div>
-  </section>
+      </section>
   <section class="pane" id="right">
-    <div class="ph"><h3>Level 2 &middot; Order book</h3><span class="mut" id="l2age" style="font-size:10.5px"></span></div>
-    <div class="scroll" id="l2"></div>
-    <canvas id="depth"></canvas>
-    <div class="ph"><h3>Trade ticket</h3></div>
-    <div class="tkt" id="tkt"></div>
+    <div class="ph"><button class="tab" data-rt="sum">Summary</button><button class="tab" data-rt="l2">Level 2</button><button class="tab" data-rt="tkt">Ticket</button><span style="flex:1"></span><span class="mut" id="l2age" style="font-size:10.5px"></span></div>
+    <div class="scroll" id="rsum"></div>
+    <div class="scroll" id="l2" style="display:none"></div>
+    <canvas id="depth" style="display:none"></canvas>
+    <div class="tkt" id="tkt" style="display:none"></div>
   </section>
   <section class="pane" id="bottom">
     <div class="ph" id="btabs"><button class="tab" data-bt="pos">Positions</button><button class="tab" data-bt="flip">Flip finder</button><button class="tab" data-bt="alert">Alerts</button><button class="tab" data-bt="farm">Farm today</button><button class="tab" data-bt="scr">Screener</button><button class="tab" data-bt="heat">Heatmap</button><button class="tab" data-bt="acct">Account</button></div>
     <div class="scroll" id="bbody"></div>
   </section>
 </main>
+<section id="markets" style="display:none"></section>
 <div id="empty"><h2>No market data loaded</h2><p id="empty-msg">Open Midas Terminal from its desktop shortcut, or click <b>Load file</b> / drop <code>Midas.lua</code> here.<br>It lives in <code>World of Warcraft\_forever_\WTF\Account\&lt;account&gt;\SavedVariables</code>.</p><button class="btn" onclick="document.getElementById('file').click()">Load file</button></div>
 <div id="flash"></div><div id="tip"></div>
 <script src="catalog.js"></script>
+<script src="items.js"></script>
+<script src="item_names.js"></script>
 <script src="data.js"></script>
 <script src="api_data.js"></script>
 <script src="model.js"></script>

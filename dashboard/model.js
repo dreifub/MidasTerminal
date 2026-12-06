@@ -122,6 +122,9 @@ const HOUSES = { 110: ['PvP', 'Alliance'], 113: ['PvP', 'Horde'], 116: ['PvP', '
 MT.buildModel = function buildModel(files, api) {
   const db = files.midas || {}, farm = files.farm || {};
   const names = {};
+  const IT = window.MIDAS_ITEMS || {}, NM = window.MIDAS_NAMES || {};
+  Object.entries(IT).forEach(([k, v]) => names[k] = v[0]);
+  Object.entries(NM).forEach(([k, v]) => { if (v && v[0]) names[k] = v[0]; });
   Object.entries(CAT).forEach(([k, v]) => names[k] = v[0]);
   Object.entries(db.names || {}).forEach(([k, v]) => names[k] = v);
   Object.values((db.trade || {}).log || {}).forEach(e => { if (e && e.id && e.name) names[e.id] = e.name; });
@@ -265,8 +268,87 @@ MT.signal = function signal(m) {
   return ['Steady', 'mut'];
 };
 
+// item fundamentals: [name, quality, class, subclass, vendor sell price, item level, required level]
+const QUAL = ['Poor', 'Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Artifact', 'Heirloom'];
+MT.meta = id => { const v = (window.MIDAS_NAMES || {})[id] || (window.MIDAS_ITEMS || {})[id]; return v ? { name: v[0], q: v[1], quality: QUAL[v[1]] || '', cls: v[2], sub: v[3], sell: v[4], ilvl: v[5], req: v[6] } : null; };
+
 // moving average over candle closes
 MT.sma = (cs, n) => cs.map((c, i) => i + 1 < n ? null : cs.slice(i + 1 - n, i + 1).reduce((a, x) => a + x.c, 0) / n);
+
+// ---- technical indicators over candle closes (arrays aligned with candles; null until warmed up)
+MT.ema = (vals, n) => { const k = 2 / (n + 1); let e = null; return vals.map((v, i) => { if (i + 1 < n) return null; e = e == null ? vals.slice(0, n).reduce((a, b) => a + b) / n : v * k + e * (1 - k); return e; }); };
+MT.rsi = (cs, n = 14) => {
+  const out = cs.map(() => null); if (cs.length <= n) return out;
+  let g = 0, l = 0;
+  for (let i = 1; i <= n; i++) { const d = cs[i].c - cs[i - 1].c; if (d > 0) g += d; else l -= d; }
+  g /= n; l /= n; out[n] = l ? 100 - 100 / (1 + g / l) : 100;
+  for (let i = n + 1; i < cs.length; i++) { const d = cs[i].c - cs[i - 1].c; g = (g * (n - 1) + Math.max(d, 0)) / n; l = (l * (n - 1) + Math.max(-d, 0)) / n; out[i] = l ? 100 - 100 / (1 + g / l) : 100; }
+  return out;
+};
+MT.macd = cs => {
+  const c = cs.map(x => x.c), e12 = MT.ema(c, 12), e26 = MT.ema(c, 26);
+  const line = c.map((_, i) => e12[i] != null && e26[i] != null ? e12[i] - e26[i] : null);
+  const first = line.findIndex(v => v != null), sig = line.map(() => null);
+  if (first >= 0) { const s9 = MT.ema(line.slice(first), 9); s9.forEach((v, i) => sig[first + i] = v); }
+  return line.map((v, i) => ({ macd: v, signal: sig[i], hist: v != null && sig[i] != null ? v - sig[i] : null }));
+};
+MT.boll = (cs, n = 20, k = 2) => cs.map((_, i) => {
+  if (i + 1 < n) return null; const w = cs.slice(i + 1 - n, i + 1).map(x => x.c); const m = w.reduce((a, b) => a + b) / n;
+  const sd = Math.sqrt(w.reduce((a, b) => a + (b - m) ** 2, 0) / n); return { mid: m, up: m + k * sd, lo: m - k * sd };
+});
+const stdev = a => { if (a.length < 2) return null; const m = a.reduce((x, y) => x + y) / a.length; return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / (a.length - 1)); };
+
+// everything a quote page shows: performance, ranges, volume, risk, technicals, fundamentals
+MT.keyStats = function keyStats(id, S, m, IX) {
+  const it = S.items[id], cs = it.candles, n = cs.length, lc = cs[n - 1], cur = m.cur;
+  const closeAgo = days => { const t = cs.filter(c => c.d <= S.last - days); return t.length ? t[t.length - 1].c : null; };
+  const perf = {}; [['1D', 1], ['5D', 5], ['1M', 30], ['3M', 90]].forEach(([k, d]) => { const c = closeAgo(d); perf[k] = c ? cur / c - 1 : null; });
+  perf.ALL = cs[0] ? cur / cs[0].c - 1 : null;
+  const win = d => cs.filter(c => c.d > S.last - d);
+  const rng = d => { const w = win(d); return w.length ? [Math.min(...w.map(c => c.l)), Math.max(...w.map(c => c.h))] : null; };
+  const rets = []; for (let i = 1; i < n; i++) if (cs[i].d > S.last - 30) rets.push(Math.log(cs[i].c / cs[i - 1].c));
+  const vol = stdev(rets);
+  let beta = null;
+  const ix = IX && IX.MIDAS && IX.MIDAS.ser; if (ix) {
+    const im = {}; ix.forEach(([d, v], i) => { if (i) im[d] = Math.log(v / ix[i - 1][1]); });
+    const pairs = []; for (let i = 1; i < n; i++) if (cs[i].d - cs[i - 1].d === 1 && im[cs[i].d] != null) pairs.push([Math.log(cs[i].c / cs[i - 1].c), im[cs[i].d]]);
+    if (pairs.length >= 4) { const mx = pairs.reduce((a, p) => a + p[1], 0) / pairs.length, my = pairs.reduce((a, p) => a + p[0], 0) / pairs.length;
+      const cov = pairs.reduce((a, p) => a + (p[0] - my) * (p[1] - mx), 0), vr = pairs.reduce((a, p) => a + (p[1] - mx) ** 2, 0); beta = vr ? cov / vr : null; }
+  }
+  const sma = len => n >= len ? cs.slice(n - len).reduce((a, c) => a + c.c, 0) / len : null;
+  const rsi = MT.rsi(cs)[n - 1], mac = MT.macd(cs)[n - 1], bb = MT.boll(cs)[n - 1];
+  const atr = n >= 2 ? cs.slice(-14).reduce((a, c, i, arr) => a + (c.h - c.l), 0) / Math.min(14, n) / cur : null;
+  // units that left the AH between hourly points in the last 24h (sold, cancelled or expired)
+  let cleared = null; const pts = it.pts.filter(p => p[0] > Date.now() / 1000 - 86400);
+  if (pts.length >= 6) { cleared = 0; for (let i = 1; i < pts.length; i++) { const d = pts[i - 1][2] - pts[i][2]; if (d > 0) cleared += d; } }
+  const book = S.book[id] || [], meta = MT.meta(id);
+  const avgVol10 = (() => { const w = cs.slice(-10).filter(c => c.q); return w.length ? w.reduce((a, c) => a + c.q, 0) / w.length : null; })();
+  // technical rating: each indicator votes buy (+1), sell (-1) or neutral
+  const votes = [];
+  const s7 = sma(7), s20 = sma(20);
+  if (s7) votes.push(['Price vs SMA 7', cur > s7 ? 1 : -1]);
+  if (s20) votes.push(['Price vs SMA 20', cur > s20 ? 1 : -1]);
+  if (s7 && s20) votes.push(['SMA 7 vs SMA 20', s7 > s20 ? 1 : -1]);
+  if (rsi != null) votes.push(['RSI 14', rsi < 30 ? 1 : rsi > 70 ? -1 : 0]);
+  if (mac && mac.hist != null) votes.push(['MACD', mac.hist > 0 ? 1 : -1]);
+  if (perf['5D'] != null) votes.push(['5-day momentum', perf['5D'] > .02 ? 1 : perf['5D'] < -.02 ? -1 : 0]);
+  if (m.days >= 3) votes.push(['Supply trend', m.supply < -.1 ? 1 : m.supply > .2 ? -1 : 0]);
+  votes.push(['Price vs fair', m.vsFair < -.1 ? 1 : m.vsFair > .15 ? -1 : 0]);
+  const score = votes.length ? votes.reduce((a, v) => a + v[1], 0) / votes.length : 0;
+  const rating = score >= .5 ? 'Strong buy' : score >= .15 ? 'Buy' : score <= -.5 ? 'Strong sell' : score <= -.15 ? 'Sell' : 'Neutral';
+  return { perf, open: lc.o, dayRange: [lc.l, lc.h], r7: rng(7), r30: rng(30), rAll: [m.lo, m.hi], prevClose: m.prevClose,
+    volume: m.qty, avgVol10, listedValue: m.qty * cur, cleared, daysSupply: cleared ? m.qty / cleared : null,
+    vol, volAnn: vol != null ? vol * Math.sqrt(365) : null, beta, atr, rsi, mac, bb, bbPct: bb ? (cur - bb.lo) / ((bb.up - bb.lo) || 1) : null, s7, s20,
+    ask: book[0] ? book[0][0] : null, askSize: book[0] ? book[0][1] : null, bookUnits: book.reduce((a, l) => a + l[1], 0), spread: book[1] ? book[1][0] / book[0][0] - 1 : null,
+    vendor: meta && meta.sell ? meta.sell : null, meta, fair: m.fair, upside: m.fair / cur - 1, votes, score, rating, candles: n };
+};
+
+// market breadth and movers for the overview page
+MT.breadth = (metrics) => {
+  let adv = 0, dec = 0, unch = 0, hi = 0, lo = 0, cap = 0;
+  Object.values(metrics).forEach(m => { if (m.days < 2 || m.qty < 3) return; if (m.d1 > .005) adv++; else if (m.d1 < -.005) dec++; else unch++; if (m.cur >= m.hi) hi++; if (m.cur <= m.lo) lo++; cap += m.cur * m.qty; });
+  return { adv, dec, unch, hi, lo, cap };
+};
 
 // chain-linked sector indices (base 100) over the last `span` days
 MT.indices = function indices(S, span = 30) {

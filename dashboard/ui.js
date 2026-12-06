@@ -28,8 +28,8 @@ const store = {
   set(k, v) { try { localStorage.setItem('mt.' + k, JSON.stringify(v)); } catch (e) {} },
 };
 let M = null, S = null, metrics = {}, sel = null, IX = {};
-let tf = store.get('tf', '1M'), ctype = store.get('ctype', 'candle'), ov = store.get('ov', { ma7: true, ma20: false, fair: true }), cmpId = null;
-let leftTab = 'watch', bottomTab = store.get('bt', 'farm');
+let tf = store.get('tf', '1M'), ctype = store.get('ctype', 'candle'), ov = Object.assign({ ma7: true, ma20: false, fair: true, bb: false, rsi: false, macd: false }, store.get('ov', {})), cmpId = null;
+let leftTab = 'watch', bottomTab = store.get('bt', 'farm'), view = store.get('view', 'trade'), rtab = store.get('rtab', 'sum'), KS = null;
 let srcOn = store.get('src', null), farmSort = store.get('farmSort', 'value');
 let stars = store.get('stars', []), alerts = store.get('alerts', []);
 let sorts = store.get('sorts', { pos: 'value', flip: 'profit', scr: 'score' });
@@ -59,7 +59,12 @@ function selectScope(sc) {
   if (!metrics[sel]) sel = (farmList()[0] || Object.values(metrics)[0] || {}).id;
   checkAlerts(); renderFeed(); renderAll();
 }
-function renderAll() { renderIdx(); renderWL(); renderQuote(); renderBottom(); }
+function renderAll() {
+  document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === view));
+  $('#trade').style.display = view === 'trade' ? '' : 'none'; $('#markets').style.display = view === 'markets' ? 'grid' : 'none';
+  renderIdx();
+  if (view === 'markets') renderMarkets(); else { renderWL(); renderQuote(); renderBottom(); }
+}
 
 function renderFeed() {
   const f = $('#feed'); let state = 'stale', txt;
@@ -128,12 +133,12 @@ function renderQuote() {
   const T = ['1D', '3D', '1W', '1M', '3M', 'All'];
   $('#tools').innerHTML = T.map(t => `<button class="tab ${tf === t ? 'on' : ''}" data-tf="${t}">${t}</button>`).join('') + '<span class="sep"></span>' +
     `<button class="tab ${ctype === 'candle' ? 'on' : ''}" data-ct="candle">Candles</button><button class="tab ${ctype === 'line' ? 'on' : ''}" data-ct="line">Line</button><span class="sep"></span>` +
-    [['ma7', 'MA 7', '--ma1'], ['ma20', 'MA 20', '--ma2'], ['fair', 'Fair', '--gold']].map(([k, l, c]) => `<button class="tab ov ${ov[k] ? 'on' : ''}" data-ov="${k}"><i style="background:var(${c})"></i>${l}</button>`).join('') +
+    [['ma7', 'MA 7', '--ma1'], ['ma20', 'MA 20', '--ma2'], ['bb', 'Bollinger', '--info'], ['fair', 'Fair', '--gold'], ['rsi', 'RSI', '--ma2'], ['macd', 'MACD', '--ma1']].map(([k, l, c]) => `<button class="tab ov ${ov[k] ? 'on' : ''}" data-ov="${k}"><i style="background:var(${c})"></i>${l}</button>`).join('') +
     `<span class="sep"></span><input id="cmp" placeholder="Compare..." value="${cmpId ? esc(tickOf(cmpId)) : ''}" title="Type a symbol or name and press Enter">${cmpId ? '<button class="tab" data-act="nocmp">&times;</button>' : ''}`;
-  const c = CAT[sel];
-  const st = [['Fair (14d median)', money(m.fair)], ['vs fair', pct(m.vsFair)], ['Trend / day', pct(m.slope)], ['Supply vs avg', pct(m.supply, true)], ['Range', `${mtx(m.lo)} - ${mtx(m.hi)}`], ['Data', `${m.days} days${S.api ? ' + hourly' : ''}`]];
-  $('#stats').innerHTML = st.map(([k, v]) => `<div class="st"><small>${k}</small><b>${v}</b></div>`).join('') + (c ? `<div class="st" style="grid-column:1/-1;border-top:1px solid var(--ln)"><small>Where to farm</small><b>${esc(c[2])}</b></div>` : '');
-  drawChart(); renderL2(); renderTicket();
+  KS = MT.keyStats(sel, S, m, IX);
+  $('#perf').innerHTML = [['1D', '1 day'], ['5D', '5 days'], ['1M', '1 month'], ['3M', '3 months'], ['ALL', 'Since tracked']].map(([k, l]) => `<div>${l}<b>${KS.perf[k] == null ? '<span class="mut">-</span>' : pct(KS.perf[k])}</b></div>`).join('') +
+    `<div>Fair value<b>${money(m.fair)}</b></div><div>Upside to fair<b>${pct(KS.upside)}</b></div><div>Rating<b class="${KS.score >= .15 ? 'up' : KS.score <= -.15 ? 'dn' : 'mut'}">${KS.rating}</b></div>`;
+  drawChart(); renderRight();
 }
 
 // ---------------------------------------------------------------- main chart
@@ -153,10 +158,13 @@ function drawChart() {
   cv.width = W * dpr; cv.height = H * dpr; const g = cv.getContext('2d'); g.scale(dpr, dpr);
   const D = chartData(sel); chartGeom = null;
   if (!D || !D.rows.length) { g.fillStyle = css('--mut'); g.font = '12px sans-serif'; g.fillText('No data for this range', 20, 30); return; }
-  const rows = D.rows, m = metrics[sel];
-  const padL = 10, padR = 70, padT = 26, padB = 22, volH = Math.max(30, H * .16), plotH = H - padT - padB - volH - 6;
-  const n = rows.length, slot = (W - padL - padR) / Math.max(n, 1);
-  const X = i => padL + slot * (i + .5);
+  const rows = D.rows, m = metrics[sel], n = rows.length, daily = !D.intraday;
+  const it = S.items[sel], allC = it.candles, first = allC.length - n;
+  const subs = daily ? ['rsi', 'macd'].filter(k => ov[k]) : [];
+  const padL = 10, padR = 70, padT = 26, padB = 22, subH = Math.max(50, H * .14);
+  const volH = Math.max(26, H * .12), plotH = H - padT - padB - volH - 6 - subs.length * (subH + 8);
+  const slot = (W - padL - padR) / Math.max(n, 1), X = i => padL + slot * (i + .5);
+  g.font = '11px Inter, Segoe UI, sans-serif'; g.lineWidth = 1;
   // compare mode: both as % from first visible close
   let cmp = null;
   if (cmpId && S.items[cmpId] && cmpId !== sel) {
@@ -167,35 +175,39 @@ function drawChart() {
   }
   const asPct = !!cmp, base0 = rows[0].c, cbase = cmp ? cmp.find(v => v != null) : null;
   const val = v => asPct ? (v / base0 - 1) : v;
+  const bb = daily && ov.bb && !asPct ? MT.boll(allC).slice(first) : null;
   let lo = Infinity, hi = -Infinity;
-  rows.forEach(r => { const a = val(asPct ? r.c : r.l), b = val(asPct ? r.c : r.h); lo = Math.min(lo, a); hi = Math.max(hi, b); });
+  rows.forEach(r => { lo = Math.min(lo, val(asPct ? r.c : r.l)); hi = Math.max(hi, val(asPct ? r.c : r.h)); });
   if (cmp) cmp.forEach(v => { if (v != null) { const p = v / cbase - 1; lo = Math.min(lo, p); hi = Math.max(hi, p); } });
+  if (bb) bb.forEach(b => { if (b) { lo = Math.min(lo, b.lo); hi = Math.max(hi, b.up); } });
   if (!asPct && ov.fair && m) { lo = Math.min(lo, m.fair); hi = Math.max(hi, m.fair); }
   if (hi === lo) { hi += Math.abs(hi) * .05 || 1; lo -= Math.abs(lo) * .05 || 1; }
   const pad = (hi - lo) * .08; hi += pad; lo -= pad; if (!asPct) lo = Math.max(0, lo);
   const Y = v => padT + (1 - (v - lo) / (hi - lo)) * plotH;
-  // grid + right axis
-  g.font = '11px Inter, Segoe UI, sans-serif'; g.lineWidth = 1;
   for (let k = 0; k <= 5; k++) {
     const v = lo + (hi - lo) * k / 5, y = Y(v);
     g.strokeStyle = css('--grid'); g.beginPath(); g.moveTo(padL, y); g.lineTo(W - padR, y); g.stroke();
     g.fillStyle = css('--mut'); g.fillText(asPct ? (v * 100).toFixed(1) + '%' : mtx(v), W - padR + 6, y + 4);
   }
+  // Bollinger band
+  if (bb) {
+    g.beginPath(); let st = false; bb.forEach((b, i) => { if (!b) return; st ? g.lineTo(X(i), Y(b.up)) : (g.moveTo(X(i), Y(b.up)), st = true); });
+    for (let i = n - 1; i >= 0; i--) if (bb[i]) g.lineTo(X(i), Y(bb[i].lo));
+    g.closePath(); g.fillStyle = 'rgba(69,166,255,.08)'; g.fill();
+    ['up', 'lo', 'mid'].forEach(k => { g.beginPath(); let s2 = false; bb.forEach((b, i) => { if (!b) return; s2 ? g.lineTo(X(i), Y(b[k])) : (g.moveTo(X(i), Y(b[k])), s2 = true); }); g.strokeStyle = k === 'mid' ? 'rgba(69,166,255,.5)' : 'rgba(69,166,255,.8)'; g.stroke(); });
+  }
   // volume (units listed)
-  const maxQ = Math.max(1, ...rows.map(r => r.q || 0)), vb = H - padB;
-  rows.forEach((r, i) => { if (!r.q) return; const up = r.c >= r.o; g.fillStyle = up ? css('--upa') : css('--dna'); const h = r.q / maxQ * volH; g.fillRect(X(i) - Math.max(1, slot * .35), vb - h, Math.max(2, slot * .7), h); });
-  g.fillStyle = css('--dim'); g.fillText('Listed ' + maxQ.toLocaleString(), padL + 2, vb - volH + 10);
-  // fair line
+  const vTop = padT + plotH + 6, maxQ = Math.max(1, ...rows.map(r => r.q || 0));
+  rows.forEach((r, i) => { if (!r.q) return; g.fillStyle = r.c >= r.o ? css('--upa') : css('--dna'); const h = r.q / maxQ * volH; g.fillRect(X(i) - Math.max(1, slot * .35), vTop + volH - h, Math.max(2, slot * .7), h); });
+  g.fillStyle = css('--dim'); g.fillText('Listed ' + maxQ.toLocaleString(), padL + 2, vTop + 10);
   if (!asPct && ov.fair && m) { g.setLineDash([4, 4]); g.strokeStyle = css('--gold'); g.beginPath(); g.moveTo(padL, Y(m.fair)); g.lineTo(W - padR, Y(m.fair)); g.stroke(); g.setLineDash([]); }
-  // price
   const lineUp = rows[n - 1].c >= rows[0].c;
-  if (ctype === 'candle' && !asPct && !D.intraday) {
+  if (ctype === 'candle' && !asPct && daily) {
     const bw = Math.max(2, Math.min(14, slot * .62));
     rows.forEach((r, i) => {
-      const up = r.c >= r.o, col = up ? css('--up') : css('--dn'), x = X(i);
+      const col = r.c >= r.o ? css('--up') : css('--dn'), x = X(i);
       g.strokeStyle = col; g.beginPath(); g.moveTo(x, Y(r.h)); g.lineTo(x, Y(r.l)); g.stroke();
-      const y1 = Y(Math.max(r.o, r.c)), y2 = Y(Math.min(r.o, r.c));
-      g.fillStyle = col; g.fillRect(x - bw / 2, y1, bw, Math.max(1, y2 - y1));
+      const y1 = Y(Math.max(r.o, r.c)), y2 = Y(Math.min(r.o, r.c)); g.fillStyle = col; g.fillRect(x - bw / 2, y1, bw, Math.max(1, y2 - y1));
     });
   } else {
     const col = asPct ? css('--tx') : (lineUp ? css('--up') : css('--dn'));
@@ -205,22 +217,38 @@ function drawChart() {
     }
     g.beginPath(); rows.forEach((r, i) => { const y = Y(val(r.c)); i ? g.lineTo(X(i), y) : g.moveTo(X(i), y); }); g.strokeStyle = col; g.lineWidth = 1.8; g.stroke(); g.lineWidth = 1;
   }
-  // moving averages (daily only)
-  if (!asPct && !D.intraday) {
-    const it = S.items[sel], allC = it.candles, first = allC.length - n;
-    [['ma7', 7, '--ma1'], ['ma20', 20, '--ma2']].forEach(([k, len, c]) => {
-      if (!ov[k]) return; const ma = MT.sma(allC, len).slice(first);
-      g.beginPath(); let started = false; ma.forEach((v, i) => { if (v == null) return; started ? g.lineTo(X(i), Y(v)) : (g.moveTo(X(i), Y(v)), started = true); });
-      g.strokeStyle = css(c); g.lineWidth = 1.3; g.stroke(); g.lineWidth = 1;
-    });
-  }
+  if (!asPct && daily) [['ma7', 7, '--ma1'], ['ma20', 20, '--ma2']].forEach(([k, len, c]) => {
+    if (!ov[k]) return; const ma = MT.sma(allC, len).slice(first);
+    g.beginPath(); let st = false; ma.forEach((v, i) => { if (v == null) return; st ? g.lineTo(X(i), Y(v)) : (g.moveTo(X(i), Y(v)), st = true); });
+    g.strokeStyle = css(c); g.lineWidth = 1.3; g.stroke(); g.lineWidth = 1;
+  });
   if (cmp) { g.beginPath(); let st = false; cmp.forEach((v, i) => { if (v == null) return; const y = Y(v / cbase - 1); st ? g.lineTo(X(i), y) : (g.moveTo(X(i), y), st = true); }); g.strokeStyle = css('--cmp'); g.lineWidth = 1.8; g.stroke(); g.lineWidth = 1; }
-  // last price tag
   const lastV = val(rows[n - 1].c), ly = Y(lastV);
   g.fillStyle = lineUp ? css('--up') : css('--dn'); g.fillRect(W - padR + 1, ly - 9, padR - 2, 18);
   g.fillStyle = '#06110b'; g.font = 'bold 11px Inter, Segoe UI, sans-serif'; g.fillText(asPct ? (lastV * 100).toFixed(1) + '%' : mtx(lastV), W - padR + 6, ly + 4);
-  // x labels
-  g.font = '11px Inter, Segoe UI, sans-serif'; g.fillStyle = css('--mut');
+  g.font = '11px Inter, Segoe UI, sans-serif';
+  // indicator sub-panes
+  let top = vTop + volH + 8;
+  subs.forEach(k => {
+    const y0 = top, y1 = top + subH; top = y1 + 8;
+    g.strokeStyle = css('--ln'); g.beginPath(); g.moveTo(padL, y0 - 4); g.lineTo(W - padR, y0 - 4); g.stroke();
+    g.fillStyle = css('--mut');
+    if (k === 'rsi') {
+      const r = MT.rsi(allC).slice(first), Yr = v => y0 + (1 - v / 100) * subH;
+      [30, 70].forEach(v => { g.setLineDash([3, 3]); g.strokeStyle = css('--dim'); g.beginPath(); g.moveTo(padL, Yr(v)); g.lineTo(W - padR, Yr(v)); g.stroke(); g.setLineDash([]); g.fillText(v, W - padR + 6, Yr(v) + 4); });
+      const has = r.some(v => v != null);
+      if (has) { g.beginPath(); let st = false; r.forEach((v, i) => { if (v == null) return; st ? g.lineTo(X(i), Yr(v)) : (g.moveTo(X(i), Yr(v)), st = true); }); g.strokeStyle = css('--ma2'); g.lineWidth = 1.4; g.stroke(); g.lineWidth = 1; }
+      g.fillStyle = css('--mut'); g.fillText(has ? 'RSI 14' : 'RSI 14 - needs 15 days of data', padL + 2, y0 + 10);
+    } else {
+      const mc = MT.macd(allC).slice(first), vals = mc.flatMap(x => [x.macd, x.signal, x.hist]).filter(v => v != null);
+      if (!vals.length) { g.fillText('MACD 12/26/9 - needs 35 days of data', padL + 2, y0 + 10); return; }
+      const mx = Math.max(...vals.map(Math.abs)) || 1, Ym = v => y0 + subH / 2 - v / mx * subH / 2;
+      mc.forEach((x, i) => { if (x.hist == null) return; g.fillStyle = x.hist >= 0 ? css('--upa') : css('--dna'); g.fillRect(X(i) - Math.max(1, slot * .3), Math.min(Ym(0), Ym(x.hist)), Math.max(2, slot * .6), Math.abs(Ym(x.hist) - Ym(0))); });
+      [['macd', '--ma1'], ['signal', '--cmp']].forEach(([f, c]) => { g.beginPath(); let st = false; mc.forEach((x, i) => { if (x[f] == null) return; st ? g.lineTo(X(i), Ym(x[f])) : (g.moveTo(X(i), Ym(x[f])), st = true); }); g.strokeStyle = css(c); g.stroke(); });
+      g.fillStyle = css('--mut'); g.fillText('MACD 12/26/9', padL + 2, y0 + 10);
+    }
+  });
+  g.fillStyle = css('--mut');
   const step = Math.max(1, Math.ceil(n / Math.max(2, Math.floor((W - padL - padR) / 70))));
   rows.forEach((r, i) => { if (i % step) return; const t = D.intraday ? new Date(r.t * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric' }) : fmtDay(r.t); g.fillText(t, Math.max(padL, Math.min(W - padR - 50, X(i) - 20)), H - 6); });
   chartGeom = { rows, X, slot, padL, padR, padT, plotH, W, H, intraday: D.intraday, cmp, cbase, asPct };
@@ -241,11 +269,61 @@ function chartMove(e) {
   g.beginPath(); g.moveTo(G.X(i), G.padT); g.lineTo(G.X(i), G.H - 22); g.moveTo(G.padL, y); g.lineTo(G.W - G.padR, y); g.stroke(); g.restore();
 }
 
+// ---------------------------------------------------------------- right column: summary / level 2 / ticket
+function renderRight() {
+  document.querySelectorAll('[data-rt]').forEach(b => b.classList.toggle('on', b.dataset.rt === rtab));
+  $('#rsum').style.display = rtab === 'sum' ? '' : 'none';
+  $('#l2').style.display = $('#depth').style.display = rtab === 'l2' ? '' : 'none';
+  $('#tkt').style.display = rtab === 'tkt' ? '' : 'none';
+  $('#l2age').textContent = '';
+  if (rtab === 'sum') renderSummary(); else if (rtab === 'l2') renderL2(); else renderTicket();
+}
+function renderSummary() {
+  const k = KS, m = metrics[sel]; if (!k) return;
+  const na = (v, f) => v == null || !isFinite(v) ? '<span class="mut">n/a</span>' : f(v);
+  const rg = r => r ? `${mtx(r[0])} - ${mtx(r[1])}` : '<span class="mut">n/a</span>';
+  const row = (l, v, t) => `<span${t ? ` title="${esc(t)}"` : ''}>${l}</span><b>${v}</b>`;
+  const mt = k.meta, c = CAT[sel];
+  const gpos = MT.clamp((k.score + 1) / 2, 0, 1) * 100;
+  $('#rsum').innerHTML = `
+    <div class="ksh">KEY STATISTICS</div><div class="ks">
+      ${row('Last', money(m.cur))}${row('Previous close', money(k.prevClose))}${row('Open', money(k.open))}
+      ${row("Day's range", rg(k.dayRange))}${row('7-day range', rg(k.r7))}${row('30-day range', rg(k.r30))}${row('Tracked range', rg(k.rAll))}
+      ${row('Ask &times; size', k.ask ? `${money(k.ask)} &times; ${k.askSize.toLocaleString()}` : '<span class="mut">n/a</span>', 'Cheapest listing and how many units are at that price')}
+      ${row('Spread to next level', na(k.spread, v => (v * 100).toFixed(2) + '%'))}
+      ${row('Vendor price (floor)', k.vendor ? money(k.vendor) : '<span class="mut">n/a</span>', 'What a vendor pays - the price can rarely sit below this for long')}
+      ${row('Premium over vendor', k.vendor ? pct(m.cur / k.vendor - 1) : '<span class="mut">n/a</span>')}
+      ${row('Volume (listed now)', m.qty.toLocaleString())}${row('Avg volume (10d)', na(k.avgVol10, v => Math.round(v).toLocaleString()))}
+      ${row('Listed value', money(k.listedValue), 'Units listed x price - the AH version of market cap')}
+      ${row('Units cleared 24h', na(k.cleared, v => v.toLocaleString()), 'Units that left the AH between hourly API pulls: sold, cancelled or expired')}
+      ${row('Days of supply', na(k.daysSupply, v => v.toFixed(1)))}
+    </div>
+    <div class="ksh">VALUATION</div><div class="ks">
+      ${row('Fair value (14d median)', money(k.fair))}${row('Upside to fair', pct(k.upside))}${row('Trend / day', pct(m.slope))}${row('Supply vs average', pct(m.supply, true))}
+    </div>
+    <div class="ksh">RISK</div><div class="ks">
+      ${row('Volatility (daily, 30d)', na(k.vol, v => (v * 100).toFixed(1) + '%'))}${row('Volatility (annualized)', na(k.volAnn, v => (v * 100).toFixed(0) + '%'))}
+      ${row('Beta vs MIDAS index', na(k.beta, v => v.toFixed(2)), 'How much this item moves with the whole market')}${row('ATR 14 (% of price)', na(k.atr, v => (v * 100).toFixed(1) + '%'))}
+    </div>
+    <div class="ksh">TECHNICALS &middot; <span class="${k.score >= .15 ? 'up' : k.score <= -.15 ? 'dn' : 'mut'}">${k.rating.toUpperCase()}</span></div>
+    <div class="gauge"><i style="left:calc(${gpos}% - 1px)"></i></div><div class="rating"><span>Strong sell</span><span>Neutral</span><span>Strong buy</span></div>
+    <div class="ks">
+      ${row('RSI 14', na(k.rsi, v => v.toFixed(1)))}${row('MACD histogram', k.mac && k.mac.hist != null ? `<span class="${k.mac.hist >= 0 ? 'up' : 'dn'}">${mtx(k.mac.hist)}</span>` : '<span class="mut">n/a</span>')}
+      ${row('SMA 7', na(k.s7, mtx))}${row('SMA 20', na(k.s20, mtx))}${row('Bollinger %B', na(k.bbPct, v => (v * 100).toFixed(0) + '%'))}
+      ${k.votes.map(([l, v]) => row(l, v > 0 ? '<span class="up">Buy</span>' : v < 0 ? '<span class="dn">Sell</span>' : '<span class="mut">Neutral</span>')).join('')}
+    </div>
+    <div class="ksh">ITEM</div><div class="ks">
+      ${mt ? row('Quality', esc(mt.quality)) + row('Type', esc([mt.cls, mt.sub].filter(Boolean).join(' / '))) + row('Item level', mt.ilvl || '-') + row('Required level', mt.req || '-') : row('Details', '<span class="mut">not in item data</span>')}
+      ${row('Sector', MT.sector(sel) || 'Other')}${row('Days of data', k.candles + (S.api ? ' (+ hourly)' : ''))}
+      ${c ? `<span>Where to farm</span><b style="text-align:left;grid-column:1/-1;font-weight:500">${esc(c[2])}</b>` : ''}
+    </div><div style="height:10px"></div>`;
+}
+
 // ---------------------------------------------------------------- level 2 + depth + ticket
 function bookOf(id) { return S.book[id] || []; }
 function renderL2() {
   const b = bookOf(sel), m = metrics[sel];
-  $('#l2age').textContent = S.api ? 'API ' + ago(S.api.updated) : (b.length ? 'last full Midas scan' : '');
+  $('#l2age').textContent = S.api ? 'API ' + ago(S.api.updated) : (b.length ? 'from last full Midas scan' : '');
   if (!b.length) { $('#l2').innerHTML = '<div class="hint">No order book yet. It fills in from a full Midas scan or the hourly API.</div>'; spark($('#depth'), []); return; }
   const maxQ = Math.max(...b.map(l => l[1])); let cum = 0;
   $('#l2').innerHTML = `<table><tr><th>Ask</th><th>Units</th><th>Cum.</th></tr>${b.map(([p, q]) => { cum += q; const good = m && p < m.fair * .85;
@@ -355,6 +433,41 @@ function renderBottom() {
   }
 }
 
+// ---------------------------------------------------------------- markets overview
+function renderMarkets() {
+  const el = $('#markets'), B = MT.breadth(metrics);
+  const all = Object.values(metrics).filter(m => m.cur >= 100 && m.days >= 2 && m.qty >= 5);
+  const list = (title, rows, f) => `<div class="card"><h4>${title}</h4><table class="t"><tbody>${rows.map(m => `<tr data-id="${m.id}" data-go="1"><td><span class="tk">${esc(tickOf(m.id))}</span> <span class="mut">${esc(nameOf(m.id)).slice(0, 22)}</span></td><td>${mtx(m.cur)}</td><td>${f(m)}</td></tr>`).join('')}</tbody></table></div>`;
+  const tot = B.adv + B.dec + B.unch || 1;
+  const p5 = ser => ser.length > 5 ? ser[ser.length - 1][1] / ser[ser.length - 6][1] - 1 : null;
+  const secs = MT.SECTORS.filter(([k]) => IX[k] && k !== 'MIDAS');
+  const maxAbs = Math.max(.01, ...secs.map(([k]) => Math.abs(IX[k].chg)));
+  // unusual activity headlines
+  const news = [];
+  all.forEach(m => {
+    const t = `<b>${esc(tickOf(m.id))}</b> ${esc(nameOf(m.id))}`;
+    if (m.d1 > .25 && m.qty >= 10) news.push([m.d1, `${t} jumps ${(m.d1 * 100).toFixed(0)}% to ${mtx(m.cur)}${m.supply < -.15 ? ` as listings fall ${(-m.supply * 100).toFixed(0)}%` : ''}`, m.id, 'up']);
+    else if (m.d1 < -.25 && m.qty >= 10) news.push([-m.d1, `${t} drops ${(-m.d1 * 100).toFixed(0)}% to ${mtx(m.cur)}${m.supply > .3 ? ` on ${(m.supply * 100).toFixed(0)}% more supply` : ''}`, m.id, 'dn']);
+    else if (m.supply < -.4 && m.days >= 3 && m.qty >= 10) news.push([-m.supply * .8, `${t} supply squeeze: listings down ${(-m.supply * 100).toFixed(0)}% vs average`, m.id, 'info']);
+    if (m.cur >= m.hi && m.days >= 4 && m.qty >= 10 && m.d1 > .03) news.push([.3 + m.d1, `${t} hits a new tracked high at ${mtx(m.cur)}`, m.id, 'up']);
+  });
+  news.sort((a, b) => b[0] - a[0]);
+  el.innerHTML = MT.SECTORS.filter(([k]) => IX[k]).map(([k, label]) => `<div class="card icard"><div class="mut" style="font-size:10.5px;letter-spacing:.08em">${k} &middot; ${label}</div><div style="display:flex;align-items:baseline;gap:8px"><b style="font-size:18px">${IX[k].v.toFixed(2)}</b>${box(IX[k].chg)}</div><canvas data-mix="${k}"></canvas></div>`).join('') +
+    `<div class="card span2"><h4>MARKET BREADTH</h4>
+      <div class="brd"><span style="width:${B.adv / tot * 100}%;background:var(--up)"></span><span style="width:${B.unch / tot * 100}%;background:#3a4252"></span><span style="width:${B.dec / tot * 100}%;background:var(--dn)"></span></div>
+      <div class="ks"><span>Advancing</span><b class="up">${B.adv.toLocaleString()}</b><span>Declining</span><b class="dn">${B.dec.toLocaleString()}</b><span>Unchanged</span><b>${B.unch.toLocaleString()}</b>
+      <span>At tracked high / low</span><b>${B.hi.toLocaleString()} / ${B.lo.toLocaleString()}</b><span>Total listed value</span><b>${money(B.cap)}</b>
+      <span>Feed</span><b>${S.api ? 'Blizzard API, ' + ago(S.api.updated) + ' (' + (S.api.auctions || 0).toLocaleString() + ' auctions)' : 'Midas scans, last ' + fmtDay(S.last)}</b></div></div>
+    <div class="card span2"><h4>SECTOR PERFORMANCE &middot; 1 DAY / 5 DAYS</h4>${secs.map(([k, label]) => { const c = IX[k].chg, w = Math.abs(c) / maxAbs * 50, f = p5(IX[k].ser);
+      return `<div class="secbar"><span>${label}</span><span class="trk"><i style="left:${c >= 0 ? 50 : 50 - w}%;width:${w}%;background:${c >= 0 ? 'var(--up)' : 'var(--dn)'}"></i></span><span style="text-align:right">${pct(c)}<small class="mut" style="display:block">${f == null ? '-' : (f > 0 ? '+' : '') + (f * 100).toFixed(1) + '%'}</small></span></div>`; }).join('')}</div>` +
+    list('TOP GAINERS', [...all].sort((a, b) => b.d1 - a.d1).slice(0, 12), m => pct(m.d1)) +
+    list('TOP LOSERS', [...all].sort((a, b) => a.d1 - b.d1).slice(0, 12), m => pct(m.d1)) +
+    list('MOST ACTIVE (LISTED VALUE)', [...all].sort((a, b) => b.qty * b.cur - a.qty * a.cur).slice(0, 12), m => mtx(m.qty * m.cur)) +
+    list('SUPPLY SQUEEZE', all.filter(m => m.days >= 3).sort((a, b) => a.supply - b.supply).slice(0, 12), m => pct(m.supply, true)) +
+    `<div class="card span4"><h4>UNUSUAL ACTIVITY</h4>${news.slice(0, 25).map(n => `<div class="news" data-id="${n[2]}" data-go="1"><span class="${n[3]}">&#9679;</span> ${n[1]}</div>`).join('') || '<div class="hint">Nothing unusual since the last close.</div>'}</div>`;
+  el.querySelectorAll('canvas[data-mix]').forEach(cv => { const s2 = IX[cv.dataset.mix]; spark(cv, s2.ser.map(p => p[1]), s2.chg >= 0); });
+}
+
 // ---------------------------------------------------------------- alerts
 function checkAlerts() {
   const hits = alerts.filter(a => { const m = metrics[a.id]; return m && (a.op === 'below' ? m.cur <= a.price : m.cur >= a.price); });
@@ -388,11 +501,14 @@ function findItem(q) {
 }
 
 // ---------------------------------------------------------------- events
-function select(id) { id = +id; if (!metrics[id]) return; sel = id; $('#qres').style.display = 'none'; renderWL(); renderQuote(); if (['alert'].includes(bottomTab)) renderBottom(); }
+function select(id) { id = +id; if (!metrics[id]) return; sel = id; $('#qres').style.display = 'none'; if (view !== 'trade') { view = 'trade'; store.set('view', view); renderAll(); return; } renderWL(); renderQuote(); if (['alert'].includes(bottomTab)) renderBottom(); }
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-star],[data-id],[data-src],[data-fs],[data-tf],[data-ct],[data-ov],[data-lt],[data-bt],[data-sort],[data-act],[data-delalert]');
+  const t = e.target.closest('[data-view],[data-rt],[data-star],[data-id],[data-src],[data-fs],[data-tf],[data-ct],[data-ov],[data-lt],[data-bt],[data-sort],[data-act],[data-delalert]');
   if (!t) { if (!e.target.closest('#sw')) $('#qres').style.display = 'none'; return; }
   const ds = t.dataset;
+  if (ds.view) { view = ds.view; store.set('view', view); renderAll(); return; }
+  if (ds.rt) { rtab = ds.rt; store.set('rtab', rtab); renderRight(); return; }
+  if (ds.id && ds.go) { view = 'trade'; store.set('view', view); sel = +ds.id; renderAll(); return; }
   if (ds.star) { const id = +ds.star; stars = stars.includes(id) ? stars.filter(x => x !== id) : [...stars, id]; store.set('stars', stars); renderWL(); renderQuote(); return; }
   if (ds.src) { srcOn[ds.src] = !srcOn[ds.src]; store.set('src', srcOn); renderBottom(); return; }
   if (ds.fs) { farmSort = ds.fs; store.set('farmSort', farmSort); renderBottom(); return; }
@@ -444,7 +560,7 @@ $('#file').addEventListener('change', e => readFiles(e.target.files));
 window.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drag'); });
 window.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
 window.addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drag'); readFiles(e.dataTransfer.files); });
-let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (S) { renderIdx(); renderWL(); renderQuote(); if (bottomTab === 'acct') renderBottom(); } }, 150); });
+let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (S) renderAll(); }, 150); });
 function flash(t) { const f = $('#flash'); f.textContent = t; f.classList.add('show'); setTimeout(() => f.classList.remove('show'), 2500); }
 
 // ---------------------------------------------------------------- loading
