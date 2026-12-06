@@ -59,10 +59,34 @@ function selectScope(sc) {
   if (!metrics[sel]) sel = (farmList()[0] || Object.values(metrics)[0] || {}).id;
   checkAlerts(); renderFeed(); renderAll();
 }
+// ---------------------------------------------------------------- error log (collector / launcher / install + this dashboard)
+const REPO = 'dreifub/MidasTerminal';
+function jsErrors() { try { return JSON.parse(localStorage.getItem('mt.jserr') || '[]'); } catch (e) { return []; } }
+function allErrors() { return [...(((window.MIDAS_STATUS || {}).errors) || []), ...jsErrors()].sort((a, b) => b.ts - a.ts); }
+function renderErrPill() {
+  const st = window.MIDAS_STATUS || {}, lr = st.lastRun, errs = allErrors();
+  const since = lr && lr.ok ? lr.ts : 0;
+  const recent = errs.filter(e => e.ts > since && e.ts > Date.now() / 1000 - 7 * 86400);
+  const pill = $('#errpill');
+  if (recent.length || (lr && lr.ok === false)) { pill.style.display = ''; pill.innerHTML = `&#9888; ${recent.length || 1} error${recent.length === 1 ? '' : 's'}`; pill.title = 'Open the Logs tab'; }
+  else pill.style.display = 'none';
+  $('#logstab').innerHTML = 'Logs' + (recent.length ? ` <span class="dn">(${recent.length})</span>` : '');
+}
+const mask = t => String(t).replace(/([A-Z]:\\Users\\)[^\\\s]+/gi, '$1<you>');
+function reportUrl(extra) {
+  const st = window.MIDAS_STATUS || {}, lr = st.lastRun || {}, errs = allErrors().slice(0, 25);
+  const ver = lr.version || '?';
+  const log = errs.map(e => `${new Date(e.ts * 1000).toLocaleString()}  [${e.src}] ${e.msg}`).join('\n');
+  let body = `**What happened** (add anything you noticed):\n${extra || ''}\n\n**Version:** ${ver}  \n**Browser:** ${navigator.userAgent}  \n**Feed:** ${S && S.api ? 'Blizzard API, last pull ' + ago(S.api.updated) : 'Midas scans only'}  \n**Last collector run:** ${lr.ts ? new Date(lr.ts * 1000).toLocaleString() + (lr.ok ? ' OK' : ' FAILED: ' + lr.msg) : 'none'}\n\n**Error log**\n\`\`\`\n${log || '(empty)'}\n\`\`\``;
+  body = mask(body); if (body.length > 6000) body = body.slice(0, 6000) + '\n...(trimmed)';
+  const title = mask(`[Error report] v${ver} ` + ((errs[0] && errs[0].msg) || 'dashboard')).slice(0, 120);
+  return `https://github.com/${REPO}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+}
+
 function renderAll() {
   document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === view));
   $('#trade').style.display = view === 'trade' ? '' : 'none'; $('#markets').style.display = view === 'markets' ? 'grid' : 'none';
-  renderIdx();
+  renderIdx(); renderErrPill();
   if (view === 'markets') renderMarkets(); else { renderWL(); renderQuote(); renderBottom(); }
 }
 
@@ -417,6 +441,14 @@ function renderBottom() {
         const bg = t >= 0 ? `rgba(31,199,126,${.12 + .6 * t})` : `rgba(255,77,94,${.12 + .6 * -t})`;
         return `<div class="tile" data-id="${m.id}" style="background:${bg}"><b>${esc(tickOf(m.id))}</b><span>${esc(nameOf(m.id))}</span><span>${mtx(m.cur)} ${(m.d1 * 100).toFixed(1)}%</span></div>`; }).join('')}</div>`;
     }).join('') + '<p class="hint">Tile colour = change since the previous close (green up, red down).</p>';
+  } else if (bottomTab === 'logs') {
+    const st = window.MIDAS_STATUS || {}, lr = st.lastRun, errs = allErrors();
+    el.innerHTML = `<div class="bar"><b>Last collector run:</b> ${lr ? `${new Date(lr.ts * 1000).toLocaleString()} &middot; ${lr.ok ? '<span class="up">OK</span>' : '<span class="dn">FAILED</span> &middot; ' + esc(lr.msg || '')}${lr.ok ? ` &middot; ${(lr.auctions || 0).toLocaleString()} auctions, ${(lr.items || 0).toLocaleString()} items, ${lr.seconds}s` : ''} &middot; v${esc(lr.version || '?')}` : '<span class="mut">none yet (auto-tracking off, or the collector has not run)</span>'}
+      <span style="flex:1"></span><a class="btn" target="_blank" rel="noopener" href="${esc(reportUrl(''))}" title="Opens a pre-filled GitHub issue for the developer. You review it and click Submit (needs a GitHub account). Your username is masked in file paths; your API secret is never in the log.">Report to developer</a>
+      <button class="btn2" data-act="copylog">Copy log</button><button class="btn2" data-act="clearjs">Clear dashboard errors</button></div>
+      <table class="t"><thead><tr><th>Time</th><th class="l">Source</th><th class="l">Error</th><th class="l">How to fix</th></tr></thead><tbody>
+      ${errs.map(e => `<tr><td class="mut">${new Date(e.ts * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</td><td class="l">${esc(e.src)}</td><td class="l" style="white-space:normal">${esc(mask(e.msg))}</td><td class="l mut" style="white-space:normal">${esc(e.hint || '')}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">No errors logged. &#10003;</td></tr>'}</tbody></table>
+      <p class="hint">Collector, launcher and installer errors come from <code>%LOCALAPPDATA%\\MidasTerminal\\errors.log</code>. Dashboard errors are kept in this browser.</p>`;
   } else {
     const nw = S.nw;
     if (!nw.length) { el.innerHTML = '<div class="hint">No account snapshots for this market yet.</div>'; return; }
@@ -516,12 +548,14 @@ document.addEventListener('click', e => {
   if (ds.ct) { ctype = ds.ct; store.set('ctype', ctype); renderQuote(); return; }
   if (ds.ov) { ov[ds.ov] = !ov[ds.ov]; store.set('ov', ov); renderQuote(); return; }
   if (ds.lt) { leftTab = ds.lt; document.querySelectorAll('[data-lt]').forEach(b => b.classList.toggle('on', b === t)); renderWL(); return; }
-  if (ds.bt) { bottomTab = ds.bt; renderBottom(); return; }
+  if (ds.bt) { bottomTab = ds.bt; if (view !== 'trade') { view = 'trade'; store.set('view', view); renderAll(); } else renderBottom(); return; }
   if (ds.sort) { const [tab, key] = ds.sort.split(':'); sorts[tab] = key; store.set('sorts', sorts); renderBottom(); return; }
   if (ds.delalert != null) { alerts.splice(+ds.delalert, 1); store.set('alerts', alerts); checkAlerts(); renderBottom(); renderQuote(); return; }
   if (ds.act === 'alert') { bottomTab = 'alert'; renderBottom(); $('#ap') && $('#ap').focus(); return; }
   if (ds.act === 'addalert') { const p = toCopper($('#ap').value); if (p > 0) { alerts.push({ id: sel, op: $('#aop').value, price: p }); store.set('alerts', alerts); checkAlerts(); renderBottom(); renderQuote(); flash('Alert added'); } return; }
   if (ds.act === 'nocmp') { cmpId = null; renderQuote(); return; }
+  if (ds.act === 'copylog') { const txt = mask(allErrors().map(e => `${new Date(e.ts * 1000).toLocaleString()} [${e.src}] ${e.msg}${e.hint ? ' | ' + e.hint : ''}`).join('\n')) || 'No errors'; try { navigator.clipboard.writeText(txt).then(() => flash('Log copied'), () => flash('Copy failed')); } catch (e) { flash('Copy failed'); } return; }
+  if (ds.act === 'clearjs') { try { localStorage.removeItem('mt.jserr'); } catch (e) {} renderErrPill(); renderBottom(); return; }
   if (ds.id) select(ds.id);
 });
 document.addEventListener('input', e => {
@@ -594,7 +628,7 @@ try {
   else if (window.MIDAS_MODEL) { // web snapshot: model was built ahead of time
     const W = window.MIDAS_MODEL; setModel(MT.buildModel(W.files || {}, W.api || null));
   } else $('#empty').style.display = 'flex';
-} catch (err) { console.error(err); $('#empty').style.display = 'flex'; $('#empty-msg').textContent = 'Could not read the data: ' + err.message; }
+} catch (err) { console.error(err); if (window.MT_logError) window.MT_logError('Loading data: ' + err.message); $('#empty').style.display = 'flex'; $('#empty-msg').textContent = 'Could not read the data: ' + err.message; }
 
 // desktop mode: the launcher refreshes data.js on every WoW save and the collector writes api_data.js hourly
 if (location.protocol === 'file:') {
@@ -605,6 +639,7 @@ if (location.protocol === 'file:') {
     s.onerror = () => s.remove(); document.body.appendChild(s);
   };
   setInterval(() => { reload('data.js', 'MIDAS_RAW', loadRaw); reload('api_data.js', 'MIDAS_API', () => {}); }, 30000);
+  setInterval(() => { const s2 = document.createElement('script'); s2.src = 'status.js?t=' + Date.now(); s2.onload = () => { s2.remove(); renderErrPill(); if (bottomTab === 'logs' && view === 'trade') renderBottom(); }; s2.onerror = () => s2.remove(); document.body.appendChild(s2); }, 60000);
 }
 window.MTUI = { select, rebuild };
 })();

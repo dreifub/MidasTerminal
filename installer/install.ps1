@@ -1,6 +1,17 @@
 # Midas Terminal + MidasFarm installer
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+$MT_Home = Join-Path $env:LOCALAPPDATA 'MidasTerminal'
+New-Item -ItemType Directory -Force -Path $MT_Home | Out-Null
+. (Join-Path $root 'installer\common.ps1')
+trap {
+  $m = $_.Exception.Message
+  Write-Host ''; Write-Host ('  Install failed: ' + $m) -ForegroundColor Red
+  $h = Get-MTHint $m; if ($h) { Write-Host ('  Hint: ' + $h) -ForegroundColor Yellow }
+  Write-MTError 'install' $m
+  if ((Read-Host '  Send an error report to the developer on GitHub? It opens a pre-filled issue you can review first (y/N)') -match '^[yY]') { Open-MTReport 'Install.bat failed' }
+  exit 1
+}
 Write-Host ''
 Write-Host '  MIDAS TERMINAL installer' -ForegroundColor Yellow
 Write-Host '  ------------------------'
@@ -42,7 +53,8 @@ New-Item -ItemType Directory -Force -Path $appDir | Out-Null
 Copy-Item (Join-Path $root 'dashboard\*') $appDir -Recurse -Force
 Copy-Item (Join-Path $root 'installer\launcher.ps1') $home2 -Force
 Copy-Item (Join-Path $root 'installer\midas.ico') $home2 -Force
-foreach ($f in @('uninstall.ps1', 'collector.ps1', 'api-setup.ps1', 'run_hidden.vbs')) { Copy-Item (Join-Path $root "installer\$f") $home2 -Force }
+Copy-Item (Join-Path $root 'VERSION') $home2 -Force -ErrorAction SilentlyContinue
+foreach ($f in @('uninstall.ps1', 'collector.ps1', 'api-setup.ps1', 'run_hidden.vbs', 'common.ps1')) { Copy-Item (Join-Path $root "installer\$f") $home2 -Force }
 Get-ChildItem $home2 -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
 # keep an existing API key on reinstall
 $cfgPath = Join-Path $home2 'config.json'

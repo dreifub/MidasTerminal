@@ -3,6 +3,7 @@
 param([switch]$Schedule)
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$MT_Home = $here; . (Join-Path $here 'common.ps1')
 if (-not $Schedule) {
 Write-Host ''
 Write-Host '  MIDAS TERMINAL - hourly auto-tracking' -ForegroundColor Yellow
@@ -17,6 +18,7 @@ Write-Host '  Keep the secret private - only paste it here. If it leaks, click G
 & (Join-Path $here 'collector.ps1') -Setup
 if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
   Write-Host '  The test pull failed - see the message above. Run "Midas Terminal - API setup" again to retry.' -ForegroundColor Red
+  if ((Read-Host '  Send an error report to the developer on GitHub? It opens a pre-filled issue you can review first (y/N)') -match '^[yY]') { Open-MTReport 'API setup test pull failed' }
   exit 1
 }
 }
@@ -28,5 +30,6 @@ try {
   Write-Host '  Auto-tracking is on: the collector runs every hour while you are logged in to Windows.' -ForegroundColor Green
 } catch {
   Write-Host ('  Could not create the scheduled task: ' + $_.Exception.Message) -ForegroundColor Red
+  Write-MTError 'setup' ('Scheduled task: ' + $_.Exception.Message); Update-MTStatus
   Write-Host '  The dashboard still refreshes API data each time you open it.'
 }

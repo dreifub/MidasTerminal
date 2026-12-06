@@ -10,6 +10,8 @@ $dataDir = Join-Path $here 'data'
 $appDir  = Join-Path $here 'app'
 $logPath = Join-Path $here 'collector.log'
 New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+$MT_Home = $here; . (Join-Path $here 'common.ps1')
+$started = Get-Date
 
 function Log($msg) {
   $line = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + '  ' + $msg
@@ -19,6 +21,23 @@ function Log($msg) {
     $keep = Get-Content $logPath -Tail 2000; Set-Content -Path $logPath -Value $keep
   }
 }
+
+# any unexpected error: record it for the dashboard's Logs tab and stop
+trap {
+  $m = $_.Exception.Message
+  Log ('ERROR ' + $m); Write-MTError 'collector' $m; Write-LastRun $false $m; Update-MTStatus
+  if ($Test) { $h = Get-MTHint $m; if ($h) { Write-Host ('  Hint: ' + $h) -ForegroundColor Yellow } }
+  exit 9
+}
+function Write-LastRun([bool]$ok, [string]$msg, $extra) {
+  try {
+    $r = [ordered]@{ ts = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); ok = $ok; msg = $msg; seconds = [int]((Get-Date) - $started).TotalSeconds;
+      version = $(if (Test-Path (Join-Path $here 'VERSION')) { (Get-Content (Join-Path $here 'VERSION') -Raw).Trim() } else { '?' }) }
+    if ($extra) { foreach ($k in $extra.Keys) { $r[$k] = $extra[$k] } }
+    [IO.File]::WriteAllText($MT_LastRun, ($r | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))
+  } catch { }
+}
+function Fail([string]$msg, [int]$code) { Log $msg; Write-MTError 'collector' $msg; Write-LastRun $false $msg $null; Update-MTStatus; if ($Test) { $h = Get-MTHint $msg; if ($h) { Write-Host ('  Hint: ' + $h) -ForegroundColor Yellow } }; exit $code }
 
 Add-Type -AssemblyName System.Web.Extensions
 $ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
@@ -48,7 +67,7 @@ if ($Setup) {
   $Test = $true
 }
 
-if (-not $cfg.clientId -or -not $cfg.secret) { Log 'No API key configured - run collector.ps1 -Setup'; exit 1 }
+if (-not $cfg.clientId -or -not $cfg.secret) { Fail 'No API key configured - run Midas Terminal - API setup' 1 }
 
 # ---- http ----------------------------------------------------------------------
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -78,12 +97,7 @@ function Get-Api($path, $token, $ns = 'dynamic') {
 # ---- collect ---------------------------------------------------------------------
 $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 $day = ([datetime]::Now.Date - [datetime]'2020-01-01').Days       # Midas day index (local days since 2020-01-01)
-try { $token = Get-Token } catch {
-  $msg = $_.Exception.Message
-  Log ('Login to the Battle.net API failed: ' + $msg)
-  if ($msg -match '401') { Log 'The Client ID or Secret is wrong, or the client changed in the last 10 minutes. Copy both again from https://develop.battle.net/access/clients and rerun API setup.' }
-  exit 2
-}
+try { $token = Get-Token } catch { Fail ('Login to the Battle.net API failed: ' + $_.Exception.Message) 2 }
 
 # per item: low unit price, units, auctions, and price ladder (price -> units)
 $low = New-Object 'System.Collections.Generic.Dictionary[int,long]'
@@ -107,7 +121,7 @@ function Add-Listing([int]$id, [long]$unit, [long]$q) {
 foreach ($house in $cfg.houses) {
   foreach ($kind in @('', '/commodities')) {
     try { $res = Get-Api "/data/wow/ruleset/$($cfg.ruleset)/auctions/$house$kind" $token }
-    catch { Log "House $house$kind failed: $($_.Exception.Message)"; continue }
+    catch { $m = "House $house$kind failed: $($_.Exception.Message)"; Log $m; Write-MTError 'collector' $m; continue }
     if (-not $res.ContainsKey('auctions') -or $null -eq $res['auctions']) { continue }
     foreach ($a in $res['auctions']) {
       $item = $a['item']; if ($null -eq $item) { continue }
@@ -121,7 +135,7 @@ foreach ($house in $cfg.houses) {
     }
   }
 }
-if ($total -eq 0) { Log 'API returned no auctions - nothing saved'; exit 3 }
+if ($total -eq 0) { Fail 'API returned no auctions - nothing saved' 3 }
 
 # ---- history store ---------------------------------------------------------------
 # JSON is written by hand: JavaScriptSerializer.Serialize trips over PowerShell's hidden
@@ -141,7 +155,19 @@ function JStr($v) { if ($null -eq $v) { 'null' } else { $ser.Serialize([string]$
 # hourly snapshots, last 72 hours: { "snaps": [ { "ts": N, "d": { "id": [low, units, auctions] } } ] }
 $snaps = New-Object System.Collections.ArrayList
 $hourly = Load-Json 'hourly.json'
-if ($hourly -and $hourly.ContainsKey('snaps')) { foreach ($s in $hourly['snaps']) { if ($now - [long]$s['ts'] -le 72 * 3600) { [void]$snaps.Add($s) } } }
+$dropped = 0
+if ($hourly -is [System.Collections.IDictionary] -and $hourly.ContainsKey('snaps')) {
+  foreach ($s in @($hourly['snaps'])) {
+    try {
+      if (-not ($s -is [System.Collections.IDictionary]) -or -not ($s['d'] -is [System.Collections.IDictionary])) { throw 'bad snapshot' }
+      if ($now - [long]$s['ts'] -gt 72 * 3600) { continue }
+      $ok = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+      foreach ($kv in $s['d'].GetEnumerator()) { try { $v = $kv.Value; if (-not ($v -is [array]) -or $v.Count -lt 3) { throw 'bad' }; $a = New-Object 'long[]' 3; $a[0] = [long]$v[0]; $a[1] = [long]$v[1]; $a[2] = [long]$v[2]; $ok[[string]$kv.Key] = $a } catch { $dropped++ } }
+      $c2 = New-Object 'System.Collections.Generic.Dictionary[string,object]'; $c2['ts'] = [long]$s['ts']; $c2['d'] = $ok
+      [void]$snaps.Add($c2)
+    } catch { $dropped++ }
+  }
+}
 $d = New-Object 'System.Collections.Generic.Dictionary[string,object]'
 foreach ($id in $low.Keys) { $a = New-Object 'long[]' 3; $a[0] = $low[$id]; $a[1] = $qty[$id]; $a[2] = $cnt[$id]; $d[[string]$id] = $a }
 $snap = New-Object 'System.Collections.Generic.Dictionary[string,object]'
@@ -165,8 +191,18 @@ foreach ($s in $snaps) {
 Save-Text (Join-Path $dataDir 'hourly.json') $sb.ToString()
 
 # daily candles of the lowest price: { "id": { "day": [open, high, low, close, units at close] } }, last 120 days
-$candles = Load-Json 'candles.json'
-if (-not $candles) { $candles = New-Object 'System.Collections.Generic.Dictionary[string,object]' }
+$loaded = Load-Json 'candles.json'
+$candles = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+if ($loaded -is [System.Collections.IDictionary]) {
+  foreach ($it in $loaded.GetEnumerator()) {
+    if (-not ($it.Value -is [System.Collections.IDictionary])) { $dropped++; continue }
+    $days = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+    foreach ($kv in $it.Value.GetEnumerator()) {
+      try { [void][int]$kv.Key; $v = $kv.Value; if (-not ($v -is [array]) -or $v.Count -lt 5) { throw 'bad' }; $a = New-Object 'long[]' 5; for ($j = 0; $j -lt 5; $j++) { $a[$j] = [long]$v[$j] }; $days[[string]$kv.Key] = $a } catch { $dropped++ }
+    }
+    if ($days.Count) { $candles[[string]$it.Key] = $days }
+  }
+}
 $dk = [string]$day
 foreach ($id in $low.Keys) {
   $k = [string]$id; $p = [long]$low[$id]
@@ -249,8 +285,19 @@ Save-Text (Join-Path $appDir 'api_data.js') $js
 
 # ---- item names for new Forever items (IDs the bundled Classic list doesn't have) ----------------
 # names.json: { "id": ["name", quality, "class", "subclass", sell, ilvl, reqlvl] } or { "id": [null, triedAt] }
-$names = Load-Json 'names.json'
-if (-not $names) { $names = New-Object 'System.Collections.Generic.Dictionary[string,object]' }
+$loaded = Load-Json 'names.json'
+$names = New-Object 'System.Collections.Generic.Dictionary[string,object]'
+if ($loaded -is [System.Collections.IDictionary]) {
+  foreach ($kv in $loaded.GetEnumerator()) {
+    try {
+      $v = $kv.Value
+      if (-not ($v -is [array]) -or ($v.Count -ne 2 -and $v.Count -ne 7)) { throw 'bad' }
+      if ($null -eq $v[0]) { $e = New-Object 'object[]' 2; $e[0] = $null; $e[1] = [long]$v[1] }
+      else { $e = New-Object 'object[]' 7; $e[0] = [string]$v[0]; $e[1] = [long]$v[1]; $e[2] = [string]$v[2]; $e[3] = [string]$v[3]; $e[4] = [long]$v[4]; $e[5] = [long]$v[5]; $e[6] = [long]$v[6] }
+      $names[[string]$kv.Key] = $e
+    } catch { $dropped++ }
+  }
+}
 $QI = @{ POOR = 0; COMMON = 1; UNCOMMON = 2; RARE = 3; EPIC = 4; LEGENDARY = 5; ARTIFACT = 6; HEIRLOOM = 7 }
 $fetched = 0; $failed = 0
 foreach ($id in @($low.Keys)) {
@@ -287,10 +334,13 @@ foreach ($kv in $names.GetEnumerator()) {
   if (-not $fa) { [void]$all.Append(',') }; $fa = $false; [void]$all.Append($txt)
 }
 [void]$all.Append('}'); [void]$good.Append('}')
-if ($fetched -or $failed) { Save-Text (Join-Path $dataDir 'names.json') $all.ToString() }
+if ($fetched -or $failed -or $dropped) { Save-Text (Join-Path $dataDir 'names.json') $all.ToString() }
 Save-Text (Join-Path $appDir 'item_names.js') ('window.MIDAS_NAMES = ' + $good.ToString() + ';')
 
 Log ("names: {0} looked up, {1} not in the API" -f $fetched, $failed)
+if ($dropped) { $m = "Skipped $dropped damaged entries in the saved history (repaired)"; Log $m; Write-MTError 'collector' $m }
+Write-LastRun $true 'OK' ([ordered]@{ auctions = [long]$total; items = [long]$low.Count; snapshots = [long]$snaps.Count; namesFound = [long]$fetched; houses = (@($cfg.houses) -join ',') })
+Update-MTStatus
 Log ("OK  houses {0}  auctions {1}  items {2}  snapshots {3}" -f ($cfg.houses -join ','), $total, $low.Count, $snaps.Count)
 if ($Test) {
   foreach ($probe in @(14047, 4306, 13468, 12363)) {

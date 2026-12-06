@@ -57,6 +57,14 @@ Each item gets these numbers, based on the last 14 days of scans:
 
 Trends need data. With only a few days of scans, the numbers are rough, and they get better the more often you scan.
 
+## Errors and bug reports
+
+- The dashboard's **Logs** tab lists every error from the collector, launcher, installer and dashboard, each with a **How to fix** hint. A red **⚠ errors** pill in the top bar takes you there.
+- **Report to developer** opens a pre-filled GitHub issue with the recent log. You review it and click Submit (needs a GitHub account). Usernames in file paths are masked, and your API secret is never logged.
+- Raw logs: `%LOCALAPPDATA%\MidasTerminal\errors.log` and `collector.log`.
+
+See [CHANGELOG.md](CHANGELOG.md) for every fix and update.
+
 ## Item names
 
 `dashboard/items.js` holds names, quality, type, vendor price and item level for Classic item IDs. It comes from [wow-classic-items](https://github.com/nexus-devs/wow-classic-items) (MIT, see `dashboard/ITEMS_LICENSE.md`). Items added in WoW Forever (IDs above 200,000) get their names two ways: the collector looks them up through the Battle.net API, and MidasFarm saves names in game as you play. Until then they show as `Item 12345`.

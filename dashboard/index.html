@@ -109,6 +109,7 @@ body.drag::after{content:"Drop Midas.lua / MidasFarm.lua";position:fixed;inset:1
   <select id="scope" title="Market"></select>
   <div id="sw"><input id="q" placeholder="Symbol or item name   ( / )" autocomplete="off" spellcheck="false"><div id="qres"></div></div>
   <span class="pill" id="feed"><i class="dot"></i><span>No data</span></span>
+  <span class="pill" id="errpill" style="display:none;cursor:pointer;border-color:var(--dn);color:#ffb3ba" data-bt="logs"></span>
   <span class="pill" id="clock"></span>
   <span style="flex:1"></span>
   <button class="btn2" id="loadbtn" title="Load Midas.lua / MidasFarm.lua from WTF\Account\&lt;account&gt;\SavedVariables">Load file</button>
@@ -135,18 +136,28 @@ body.drag::after{content:"Drop Midas.lua / MidasFarm.lua";position:fixed;inset:1
     <div class="tkt" id="tkt" style="display:none"></div>
   </section>
   <section class="pane" id="bottom">
-    <div class="ph" id="btabs"><button class="tab" data-bt="pos">Positions</button><button class="tab" data-bt="flip">Flip finder</button><button class="tab" data-bt="alert">Alerts</button><button class="tab" data-bt="farm">Farm today</button><button class="tab" data-bt="scr">Screener</button><button class="tab" data-bt="heat">Heatmap</button><button class="tab" data-bt="acct">Account</button></div>
+    <div class="ph" id="btabs"><button class="tab" data-bt="pos">Positions</button><button class="tab" data-bt="flip">Flip finder</button><button class="tab" data-bt="alert">Alerts</button><button class="tab" data-bt="farm">Farm today</button><button class="tab" data-bt="scr">Screener</button><button class="tab" data-bt="heat">Heatmap</button><button class="tab" data-bt="acct">Account</button><button class="tab" data-bt="logs" id="logstab">Logs</button></div>
     <div class="scroll" id="bbody"></div>
   </section>
 </main>
 <section id="markets" style="display:none"></section>
 <div id="empty"><h2>No market data loaded</h2><p id="empty-msg">Open Midas Terminal from its desktop shortcut, or click <b>Load file</b> / drop <code>Midas.lua</code> here.<br>It lives in <code>World of Warcraft\_forever_\WTF\Account\&lt;account&gt;\SavedVariables</code>.</p><button class="btn" onclick="document.getElementById('file').click()">Load file</button></div>
 <div id="flash"></div><div id="tip"></div>
+<script>
+/* dashboard error capture for the Logs tab (kept in this browser only) */
+(function () {
+  function save(msg) { try { var k = 'mt.jserr', a = JSON.parse(localStorage.getItem(k) || '[]'); a.push({ ts: Math.floor(Date.now() / 1000), src: 'dashboard', msg: String(msg).slice(0, 500), hint: '' }); localStorage.setItem(k, JSON.stringify(a.slice(-50))); } catch (e) {} }
+  window.addEventListener('error', function (e) { if (e && e.message) save(e.message + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : '')); });
+  window.addEventListener('unhandledrejection', function (e) { save('Promise: ' + (e.reason && e.reason.message || e.reason)); });
+  window.MT_logError = save;
+})();
+</script>
 <script src="catalog.js"></script>
 <script src="items.js"></script>
 <script src="item_names.js"></script>
 <script src="data.js"></script>
 <script src="api_data.js"></script>
+<script src="status.js"></script>
 <script src="model.js"></script>
 <script src="ui.js"></script>
 </body>

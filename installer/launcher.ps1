@@ -7,6 +7,8 @@ $app  = Join-Path $here 'app'
 $cfg  = Get-Content (Join-Path $here 'config.json') -Raw | ConvertFrom-Json
 $wtf  = Join-Path $cfg.wowPath 'WTF\Account'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
+$MT_Home = $here; . (Join-Path $here 'common.ps1')
+trap { Write-MTError 'launcher' $_.Exception.Message; Update-MTStatus; continue }
 
 function Find-Midas {
   Get-ChildItem -Path $wtf -Filter 'Midas.lua' -Recurse -ErrorAction SilentlyContinue |
@@ -31,6 +33,7 @@ function Write-Data($midas) {
   [IO.File]::WriteAllText((Join-Path $app 'data.js'), $js, $utf8)
 }
 
+Update-MTStatus
 $midas = Find-Midas
 if ($midas) { Write-Data $midas } else {
   [IO.File]::WriteAllText((Join-Path $app 'data.js'), '', $utf8)
