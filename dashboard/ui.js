@@ -35,6 +35,15 @@ let stars = store.get('stars', []), alerts = store.get('alerts', []);
 let sorts = Object.assign({ pos: 'value', flip: 'profit', scr: 'score', craft: 'best', de: 'profit' }, store.get('sorts', {}));
 let craftMode = store.get('craftMode', 'craft'), craftProfs = store.get('craftProfs', null), craftKnown = store.get('craftKnown', false);
 let fired = {};
+let wls = store.get('wls', null);
+if (!wls || !wls.lists) wls = { active: 'Main', lists: { Main: stars.slice() } };
+if (!wls.lists[wls.active]) wls.active = Object.keys(wls.lists)[0];
+stars = wls.lists[wls.active];
+const saveWls = () => { stars = wls.lists[wls.active]; store.set('wls', wls); };
+Object.assign(MT.universe, store.get('univ', {}));
+let theme = store.get('theme', 'dark'); document.documentElement.dataset.theme = theme === 'bbg' ? 'bbg' : '';
+let slots = store.get('slots', [null, null, null, null]), activeSlot = 0, slotTf = store.get('slotTf', ['1M', '1W', '1M', '3D']);
+let preset = store.get('preset', 'all'), tsOnlySel = false, prevCur = null, changed = {};
 
 const nameOf = id => M.names[id] || ('Item ' + id);
 const tickOf = id => M.tickers[id] || ('#' + id);
@@ -86,14 +95,18 @@ function reportUrl(extra) {
 
 function renderAll() {
   document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === view));
-  $('#trade').style.display = view === 'trade' ? '' : 'none'; $('#markets').style.display = view === 'markets' ? 'grid' : 'none';
-  renderIdx(); renderErrPill();
-  if (view === 'markets') renderMarkets(); else { renderWL(); renderQuote(); renderBottom(); }
+  $('#trade').style.display = view === 'trade' ? '' : 'none'; $('#markets').style.display = view === 'markets' ? 'grid' : 'none'; $('#charts').style.display = view === 'charts' ? 'grid' : 'none';
+  renderIdx(); renderErrPill(); renderFkeys();
+  if (view === 'markets') renderMarkets(); else if (view === 'charts') renderCharts(); else { renderWL(); renderQuote(); renderBottom(); }
 }
 
 function renderFeed() {
   const f = $('#feed'); let state = 'stale', txt;
-  if (S.api) { const age = Date.now() / 1000 - S.api.updated; state = age < 2.5 * 3600 ? 'live' : 'stale'; txt = `Blizzard API &middot; ${ago(S.api.updated)}`; }
+  if (S.api) {
+    const snap = S.api.snapshotAt || S.api.updated, now = Date.now() / 1000, mins = Math.round((snap + 3600 - now) / 60);
+    state = now - snap < 2.5 * 3600 ? 'live' : 'stale';
+    txt = `${state === 'live' ? 'LIVE' : 'DELAYED'} &middot; AH snapshot ${ago(snap)} &middot; ${mins > 0 ? 'next ~' + mins + 'm' : 'next due, checking every 5m'}`;
+  }
   else { const age = Math.round((Date.now() - MT.dayDate(S.last).getTime()) / 864e5); txt = `Midas scans &middot; last ${fmtDay(S.last)}`; state = age <= 1 ? 'live' : 'stale'; }
   f.innerHTML = `<i class="dot ${state}"></i><span>${txt}</span>`;
   f.title = S.api ? `Hourly auto-tracking is on (${(S.api.auctions || 0).toLocaleString()} auctions in the last pull)` : 'Auto-tracking is off: run "Midas Terminal - API setup" from the Start menu to turn on hourly updates';
@@ -119,25 +132,34 @@ function renderIdx() {
 
 // ---------------------------------------------------------------- watchlist
 function wlRows() {
-  const all = Object.values(metrics).filter(m => m.cur >= 100 && m.days >= 2);
-  const liquid = all.filter(m => m.qty >= 5);
+  const all = Object.values(metrics).filter(MT.inU);
   switch (leftTab) {
-    case 'gain': return liquid.sort((a, b) => b.d1 - a.d1).slice(0, 80);
-    case 'lose': return liquid.sort((a, b) => a.d1 - b.d1).slice(0, 80);
-    case 'sq': return liquid.filter(m => m.days >= 3).sort((a, b) => a.supply - b.supply).slice(0, 80);
+    case 'gain': return all.sort((a, b) => b.d1 - a.d1).slice(0, 80);
+    case 'lose': return all.sort((a, b) => a.d1 - b.d1).slice(0, 80);
+    case 'sq': return all.filter(m => m.days >= 3).sort((a, b) => a.supply - b.supply).slice(0, 80);
     case 'act': return all.sort((a, b) => b.qty * b.cur - a.qty * a.cur).slice(0, 80);
-    default: return [...new Set([...stars.map(String), ...M.watch])].map(id => metrics[id]).filter(Boolean);
+    default: {
+      const ids = wls.active === 'Midas watch' ? M.watch : wls.lists[wls.active] || [];
+      return ids.map(id => metrics[id]).filter(Boolean);
+    }
   }
+}
+function rangeBar(m) {
+  const it = S.items[m.id], w = it.candles.filter(c => c.d > S.last - 30); if (!w.length) return '';
+  const lo = Math.min(...w.map(c => c.l)), hi = Math.max(...w.map(c => c.h)), x = hi > lo ? (m.cur - lo) / (hi - lo) * 100 : 50;
+  return `<div class="rbar" title="30-day range ${mtx(lo)} - ${mtx(hi)}"><i style="left:calc(${Math.max(0, Math.min(100, x))}% - 1px)"></i></div>`;
 }
 function renderWL() {
   const rows = wlRows();
-  $('#wl').innerHTML = rows.length ? rows.map(m => `<div class="wr ${m.id === sel ? 'on' : ''}" data-id="${m.id}">
-      <span class="star ${stars.includes(m.id) ? 'on' : ''}" data-star="${m.id}" title="Watch">${stars.includes(m.id) ? '&#9733;' : '&#9734;'}</span>
-      <span class="nm"><span class="tk">${esc(tickOf(m.id))}</span><small>${esc(nameOf(m.id))}</small></span>
+  const bar = leftTab === 'watch' ? `<div class="wlbar"><select id="wlsel" title="Watchlist">${[...Object.keys(wls.lists), ...(M.watch.length ? ['Midas watch'] : [])].map(n => `<option ${n === wls.active ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select><button class="btn2" data-wlact="new" title="New watchlist">+</button><button class="btn2" data-wlact="del" title="Delete this watchlist">&times;</button></div>` : '';
+  $('#wl').innerHTML = bar + (rows.length ? rows.map(m => `<div class="wr ${m.id === sel ? 'on' : ''}" data-id="${m.id}">
+      <span class="star ${stars.includes(m.id) ? 'on' : ''}" data-star="${m.id}" title="Add to / remove from ${esc(wls.active)}">${stars.includes(m.id) ? '&#9733;' : '&#9734;'}</span>
+      <span class="nm"><span class="tk">${esc(tickOf(m.id))}</span><small>${esc(nameOf(m.id))}</small>${rangeBar(m)}</span>
       <canvas data-sp="${m.id}"></canvas>
       <span class="px">${mtx(m.cur)}<small>${leftTab === 'sq' ? pct(m.supply, true) : pct(m.d1)}</small></span></div>`).join('')
-    : `<div class="hint">${leftTab === 'watch' ? 'Click &#9734; on any item to add it to your watchlist. Items on your Midas watch list show up here too.' : 'Not enough scans yet.'}</div>`;
+    : `<div class="hint">${leftTab === 'watch' ? 'Click &#9734; on any item to add it to this watchlist. Make more lists with +, or type <code>WL name</code>.' : 'Nothing passes the universe filter (UNIV) yet.'}</div>`);
   $('#wl').querySelectorAll('canvas[data-sp]').forEach(cv => { const m = metrics[cv.dataset.sp]; spark(cv, m.spark, m.spark[m.spark.length - 1] >= m.spark[0]); });
+  applyFlash($('#wl'));
 }
 
 // ---------------------------------------------------------------- quote header, tools, stats
@@ -168,23 +190,25 @@ function renderQuote() {
 
 // ---------------------------------------------------------------- main chart
 let chartGeom = null;
-function chartData(id) {
+function chartData(id, tfx) {
+  tfx = tfx || tf;
   const it = S.items[id]; if (!it) return null;
-  if (tf === '1D' || tf === '3D') {
-    const hrs = tf === '1D' ? 24 : 72, cutoff = Date.now() / 1000 - hrs * 3600;
+  if (tfx === '1D' || tfx === '3D') {
+    const hrs = tfx === '1D' ? 24 : 72, cutoff = Date.now() / 1000 - hrs * 3600;
     const pts = it.pts.filter(p => p[0] >= cutoff);
     if (pts.length >= 2) return { intraday: true, rows: pts.map(p => ({ t: p[0], o: p[1], h: p[1], l: p[1], c: p[1], q: p[2] })) };
   }
-  const days = { '1W': 7, '1M': 31, '3M': 92, 'All': 9999 }[tf] || 7;
-  return { intraday: false, rows: it.candles.filter(c => c.d > S.last - days).map(c => ({ t: c.d, o: c.o, h: c.h, l: c.l, c: c.c, q: c.q })) };
+  const days = { '1W': 7, '1M': 31, '3M': 92, 'All': 9999 }[tfx] || 7;
+  return { intraday: false, rows: it.candles.filter(c => c.d > S.last - days).map(c => ({ t: c.d, o: c.o, h: c.h, l: c.l, c: c.c, q: c.q, sold: c.sold || 0 })) };
 }
-function drawChart() {
-  const cv = $('#chart'), dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+function drawChart() { chartGeom = drawChartOn($('#chart'), sel, { tf, ctype, ov, cmp: cmpId, legend: true }); }
+function drawChartOn(cv, id, o) {
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
   cv.width = W * dpr; cv.height = H * dpr; const g = cv.getContext('2d'); g.scale(dpr, dpr);
-  const D = chartData(sel); chartGeom = null;
-  if (!D || !D.rows.length) { g.fillStyle = css('--mut'); g.font = '12px sans-serif'; g.fillText('No data for this range', 20, 30); return; }
-  const rows = D.rows, m = metrics[sel], n = rows.length, daily = !D.intraday;
-  const it = S.items[sel], allC = it.candles, first = allC.length - n;
+  const D = chartData(id, o.tf);
+  if (!D || !D.rows.length) { g.fillStyle = css('--mut'); g.font = '12px sans-serif'; g.fillText('No data for this range', 20, 30); return null; }
+  const rows = D.rows, m = metrics[id], n = rows.length, daily = !D.intraday, ov = o.ov || {}, ctype = o.ctype || 'candle', cmpId = o.cmp;
+  const it = S.items[id], allC = it.candles, first = allC.length - n;
   const subs = daily ? ['rsi', 'macd'].filter(k => ov[k]) : [];
   const padL = 10, padR = 70, padT = 26, padB = 22, subH = Math.max(50, H * .14);
   const volH = Math.max(26, H * .12), plotH = H - padT - padB - volH - 6 - subs.length * (subH + 8);
@@ -192,8 +216,8 @@ function drawChart() {
   g.font = '11px Inter, Segoe UI, sans-serif'; g.lineWidth = 1;
   // compare mode: both as % from first visible close
   let cmp = null;
-  if (cmpId && S.items[cmpId] && cmpId !== sel) {
-    const cd = chartData(cmpId); if (cd && cd.rows.length) {
+  if (cmpId && S.items[cmpId] && cmpId !== id) {
+    const cd = chartData(cmpId, o.tf); if (cd && cd.rows.length) {
       const map = new Map(cd.rows.map(r => [D.intraday ? Math.round(r.t / 3600) : r.t, r.c]));
       cmp = rows.map(r => map.get(D.intraday ? Math.round(r.t / 3600) : r.t) ?? null);
     }
@@ -222,9 +246,10 @@ function drawChart() {
     ['up', 'lo', 'mid'].forEach(k => { g.beginPath(); let s2 = false; bb.forEach((b, i) => { if (!b) return; s2 ? g.lineTo(X(i), Y(b[k])) : (g.moveTo(X(i), Y(b[k])), s2 = true); }); g.strokeStyle = k === 'mid' ? 'rgba(69,166,255,.5)' : 'rgba(69,166,255,.8)'; g.stroke(); });
   }
   // volume (units listed)
-  const vTop = padT + plotH + 6, maxQ = Math.max(1, ...rows.map(r => r.q || 0));
-  rows.forEach((r, i) => { if (!r.q) return; g.fillStyle = r.c >= r.o ? css('--upa') : css('--dna'); const h = r.q / maxQ * volH; g.fillRect(X(i) - Math.max(1, slot * .35), vTop + volH - h, Math.max(2, slot * .7), h); });
-  g.fillStyle = css('--dim'); g.fillText('Listed ' + maxQ.toLocaleString(), padL + 2, vTop + 10);
+  const useSold = rows.some(r => r.sold > 0), vv = r => useSold ? (r.sold || 0) : (r.q || 0);
+  const vTop = padT + plotH + 6, maxQ = Math.max(1, ...rows.map(vv));
+  rows.forEach((r, i) => { if (!vv(r)) return; g.fillStyle = r.c >= r.o ? css('--upa') : css('--dna'); const h = vv(r) / maxQ * volH; g.fillRect(X(i) - Math.max(1, slot * .35), vTop + volH - h, Math.max(2, slot * .7), h); });
+  g.fillStyle = css('--dim'); g.fillText((useSold ? 'Sold (est.) ' : 'Listed ') + maxQ.toLocaleString(), padL + 2, vTop + 10);
   if (!asPct && ov.fair && m) { g.setLineDash([4, 4]); g.strokeStyle = css('--gold'); g.beginPath(); g.moveTo(padL, Y(m.fair)); g.lineTo(W - padR, Y(m.fair)); g.stroke(); g.setLineDash([]); }
   const lineUp = rows[n - 1].c >= rows[0].c;
   if (ctype === 'candle' && !asPct && daily) {
@@ -276,13 +301,15 @@ function drawChart() {
   g.fillStyle = css('--mut');
   const step = Math.max(1, Math.ceil(n / Math.max(2, Math.floor((W - padL - padR) / 70))));
   rows.forEach((r, i) => { if (i % step) return; const t = D.intraday ? new Date(r.t * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric' }) : fmtDay(r.t); g.fillText(t, Math.max(padL, Math.min(W - padR - 50, X(i) - 20)), H - 6); });
-  chartGeom = { rows, X, slot, padL, padR, padT, plotH, W, H, intraday: D.intraday, cmp, cbase, asPct };
-  legend(n - 1);
+  const geom = { rows, X, slot, padL, padR, padT, plotH, W, H, intraday: D.intraday, cmp, cbase, asPct, id };
+  if (o.legend) { chartGeom = geom; legend(n - 1); }
+  return geom;
 }
 function legend(i) {
   const G = chartGeom; if (!G) return; const r = G.rows[i];
+  const useSold = G.rows.some(x => x.sold > 0);
   const when = G.intraday ? new Date(r.t * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : MT.dayDate(r.t).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-  let h = `<b>${esc(tickOf(sel))}</b>${when} &nbsp; O <b>${mtx(r.o)}</b> H <b>${mtx(r.h)}</b> L <b>${mtx(r.l)}</b> C <b>${mtx(r.c)}</b> Listed <b>${r.q ? r.q.toLocaleString() : '-'}</b>`;
+  let h = `<b>${esc(tickOf(sel))}</b>${when} &nbsp; O <b>${mtx(r.o)}</b> H <b>${mtx(r.h)}</b> L <b>${mtx(r.l)}</b> C <b>${mtx(r.c)}</b> Listed <b>${r.q ? r.q.toLocaleString() : '-'}</b>${useSold ? ` Sold <b>${(r.sold || 0).toLocaleString()}</b>` : ''}`;
   if (G.cmp && G.cmp[i] != null) h += ` &nbsp; <span style="color:var(--cmp)">${esc(tickOf(cmpId))} ${mtx(G.cmp[i])} (${((G.cmp[i] / G.cbase - 1) * 100).toFixed(1)}%)</span>`;
   $('#legend').innerHTML = h;
 }
@@ -320,7 +347,8 @@ function renderSummary() {
       ${row('Premium over vendor', k.vendor ? pct(m.cur / k.vendor - 1) : '<span class="mut">n/a</span>')}
       ${row('Volume (listed now)', m.qty.toLocaleString())}${row('Avg volume (10d)', na(k.avgVol10, v => Math.round(v).toLocaleString()))}
       ${row('Listed value', money(k.listedValue), 'Units listed x price - the AH version of market cap')}
-      ${row('Units cleared 24h', na(k.cleared, v => v.toLocaleString()), 'Units that left the AH between hourly API pulls: sold, cancelled or expired')}
+      ${row('Est. sold 24h', na(k.cleared, v => v.toLocaleString()), 'Units that left the AH between snapshots at or below the lowest ask: mostly sales (also cancels/expiries)')}
+      ${row('VWAP 24h (est.)', na(k.vwap, money), 'Average price of the estimated sales')}
       ${row('Days of supply', na(k.daysSupply, v => v.toFixed(1)))}
     </div>
     <div class="ksh">VALUATION</div><div class="ks">
@@ -350,9 +378,9 @@ function renderL2() {
   const b = bookOf(sel), m = metrics[sel];
   $('#l2age').textContent = S.api ? 'API ' + ago(S.api.updated) : (b.length ? 'from last full Midas scan' : '');
   if (!b.length) { $('#l2').innerHTML = '<div class="hint">No order book yet. It fills in from a full Midas scan or the hourly API.</div>'; spark($('#depth'), []); return; }
-  const maxQ = Math.max(...b.map(l => l[1])); let cum = 0;
+  const maxQ = Math.max(...b.map(l => l[1])); let cum = 0; const medQ = MT.median(b.map(l => l[1])), wallQ = Math.max(20, medQ * 3);
   $('#l2').innerHTML = `<table><tr><th>Ask</th><th>Units</th><th>Cum.</th></tr>${b.map(([p, q]) => { cum += q; const good = m && p < m.fair * .85;
-    return `<tr><td><span class="${good ? 'up' : 'dn'}">${money(p)}</span></td><td><div class="lb" style="width:${q / maxQ * 100}%"></div><span>${q.toLocaleString()}</span></td><td><span class="mut">${cum.toLocaleString()}</span></td></tr>`; }).join('')}</table>`;
+    return `<tr><td><span class="${good ? 'up' : 'dn'}">${money(p)}</span></td><td><div class="lb" style="width:${q / maxQ * 100}%"></div><span>${q.toLocaleString()}${q >= wallQ ? '<span class="wall" title="Large listing - acts as a price ceiling">WALL</span>' : ''}</span></td><td><span class="mut">${cum.toLocaleString()}</span></td></tr>`; }).join('')}</table>`;
   // depth: cumulative units vs price
   const cv = $('#depth'), dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight; cv.width = W * dpr; cv.height = H * dpr;
   const g = cv.getContext('2d'); g.scale(dpr, dpr);
@@ -391,14 +419,22 @@ function farmList() {
   const rows = Object.keys(CAT).map(id => metrics[id]).filter(m => m && srcOn && srcOn[srcOf(m.id)]);
   return rows.sort((a, b) => farmSort === 'trend' ? b.heat - a.heat : b.score - a.score);
 }
-function renderBottom() {
+function renderBottom() { renderBottom0(); applyFlash($('#bbody')); renderFkeys(); }
+function renderBottom0() {
   document.querySelectorAll('[data-bt]').forEach(b => b.classList.toggle('on', b.dataset.bt === bottomTab));
   const el = $('#bbody'); store.set('bt', bottomTab);
   if (bottomTab === 'pos') {
     const P = MT.positions(S, metrics); const k = sorts.pos; P.sort((a, b) => (b[k] ?? -1e18) - (a[k] ?? -1e18));
     if (!P.length) { el.innerHTML = '<div class="hint">No holdings found for this market. Midas records your bags, bank, mail and auctions when you log in on each character.</div>'; return; }
     const tot = P.reduce((a, p) => ({ v: a.v + p.value, d: a.d + p.day, pl: a.pl + (p.pnl || 0) }), { v: 0, d: 0, pl: 0 });
-    el.innerHTML = `<table class="t"><thead><tr><th>Symbol</th><th>Qty</th><th>Where</th>${th('avg', 'Avg cost', 'pos')}<th>Last</th>${th('day', 'Day P&amp;L', 'pos')}${th('value', 'Mkt value', 'pos')}<th>Net (-5%)</th>${th('pnl', 'Unrealized', 'pos')}<th>Signal</th></tr></thead><tbody>
+    // realized P&L: logged AH sales minus what you paid (items you farmed cost nothing)
+    const buys = {}; S.trades.forEach(t => { if (t.kind === 'bought' && t.count > 0 && t.gross > 0) { const b = buys[t.id] || (buys[t.id] = { u: 0, c: 0 }); b.u += t.count; b.c += t.gross; } });
+    let realized = 0, salesN = 0; S.trades.forEach(t => { if (t.kind === 'sold' && t.net) { const b = buys[t.id]; realized += t.net - (b ? b.c / b.u * (t.count || 1) : 0); salesN++; } });
+    const mine = (S.myAuctions || []).map(a => { const b = bookOf(a.id), best = b.length ? b[0][0] : null; const under = b.filter(l => l[0] < a.price).reduce((x, l) => x + l[1], 0); return Object.assign({ best, under }, a); });
+    const undercut = mine.filter(a => a.under > 0);
+    const sumbar = `<div class="bar"><span>Market value <b>${money(tot.v)}</b></span><span>Day P&amp;L <b class="${cls(tot.d)}">${money(tot.d)}</b></span><span>Unrealized <b class="${cls(tot.pl)}">${money(tot.pl)}</b></span><span title="Logged AH sales minus purchase cost (farmed items cost 0)">Realized (${salesN} sales) <b class="${cls(realized)}">${money(realized)}</b></span>${undercut.length ? `<span class="dn">&#9888; ${undercut.length} of your auctions undercut</span>` : (mine.length ? '<span class="up">Your auctions are cheapest</span>' : '')}</div>`;
+    const auct = mine.length ? `<div class="ph"><h3>Your auctions</h3><span class="mut" style="font-size:10.5px">listing prices from Midas (last login) vs the current book</span></div><table class="t"><thead><tr><th>Symbol</th><th class="l">Character</th><th>Units</th><th>Your price</th><th>Best ask</th><th>Units cheaper</th><th>Status</th></tr></thead><tbody>${mine.sort((a, b) => b.under - a.under).map(a => `<tr data-id="${a.id}"><td><span class="tk">${esc(tickOf(a.id))}</span> <span class="mut">${esc(nameOf(a.id))}</span></td><td class="l">${esc(a.char)}</td><td>${a.n}</td><td>${money(a.price)}</td><td>${a.best ? money(a.best) : '-'}</td><td>${a.under || '-'}</td><td>${a.under ? `<span class="dn">Undercut by ${money(a.price - a.best)}</span>` : '<span class="up">Cheapest</span>'}</td></tr>`).join('')}</tbody></table>` : '';
+    el.innerHTML = sumbar + auct + `<div class="ph"><h3>Holdings</h3></div><table class="t"><thead><tr><th>Symbol</th><th>Qty</th><th>Where</th>${th('avg', 'Avg cost', 'pos')}<th>Last</th>${th('day', 'Day P&amp;L', 'pos')}${th('value', 'Mkt value', 'pos')}<th>Net (-5%)</th>${th('pnl', 'Unrealized', 'pos')}<th>Signal</th></tr></thead><tbody>
       ${P.map(p => { const [sg, sc] = MT.signal(p.m); const sell = p.m.vsFair > .1 ? 'Sell - above fair' : p.m.slope < -.02 ? 'Sell - falling' : null;
         return `<tr data-id="${p.id}"><td><span class="tk">${esc(tickOf(p.id))}</span> <span class="mut">${esc(nameOf(p.id))}</span></td><td>${p.qty.toLocaleString()}</td><td class="mut">${Object.entries(p.where).map(([w, q]) => w + ' ' + q).join(', ')}</td>
         <td>${p.avg != null ? money(p.avg) : '<span class="mut">farmed</span>'}</td><td>${money(p.m.cur)}</td><td class="${cls(p.day)}">${money(p.day)}</td><td>${money(p.value)}</td><td>${money(p.net)}</td>
@@ -428,10 +464,20 @@ function renderBottom() {
       ${rows.map((m, i) => { const [sg, sc] = MT.signal(m); return `<tr data-id="${m.id}"><td class="mut">${i + 1}</td><td class="l"><span class="tk">${esc(tickOf(m.id))}</span> <span class="mut">${esc(nameOf(m.id))}</span></td><td class="mut l">${SRC[srcOf(m.id)]}</td><td>${money(m.cur)}</td><td>${pct(m.d1)}</td><td>${pct(m.slope)}</td><td>${pct(m.supply, true)}</td><td class="${sc}">${sg}</td><td class="mut" style="text-align:left;white-space:normal;min-width:220px">${esc(CAT[m.id][2])}</td></tr>`; }).join('')}</tbody></table>`;
   } else if (bottomTab === 'scr') {
     const f = store.get('scrf', { q: '', min: 0, qty: 3 });
-    const k = sorts.scr;
-    let rows = Object.values(metrics).filter(m => m.cur >= f.min * 10000 && m.qty >= f.qty && (!f.q || (nameOf(m.id) + ' ' + tickOf(m.id)).toLowerCase().includes(f.q.toLowerCase())));
-    rows.sort((a, b) => (b[k] || 0) - (a[k] || 0)); const total = rows.length; rows = rows.slice(0, 250);
-    el.innerHTML = `<div class="bar"><input id="sq" placeholder="Filter name / symbol" value="${esc(f.q)}"><label class="mut">Min price <input id="smin" type="number" min="0" step="0.1" value="${f.min || ''}" style="width:70px">g</label><label class="mut">Min listed <input id="sqty" type="number" min="0" value="${f.qty}" style="width:60px"></label><span class="mut">${total.toLocaleString()} match &middot; showing ${rows.length}</span></div>
+    const k = sorts.scr, rc = {}, sold = soldMap();
+    const rsiOf = id => (id in rc) ? rc[id] : (rc[id] = (r => r[r.length - 1])(MT.rsi(S.items[id].candles)));
+    const PRE = {
+      all: ['All', () => true], gain: ['Gainers', m => MT.inU(m) && m.d1 > 0.05, (a, b) => b.d1 - a.d1], lose: ['Losers', m => MT.inU(m) && m.d1 < -0.05, (a, b) => a.d1 - b.d1],
+      over: ['Oversold (RSI < 30)', m => MT.inU(m) && rsiOf(m.id) != null && rsiOf(m.id) < 30], ob: ['Overbought (RSI > 70)', m => MT.inU(m) && rsiOf(m.id) != null && rsiOf(m.id) > 70],
+      value: ['Below fair + supply falling', m => m.days >= 3 && m.vsFair < -0.1 && m.supply < -0.15 && m.qty >= 3], high: ['New tracked high', m => MT.inU(m) && m.days >= 4 && m.cur >= m.hi],
+      vol: ['Selling fast (est. sold 24h)', m => (sold[m.id] || 0) > 0, (a, b) => (sold[b.id] || 0) * b.cur - (sold[a.id] || 0) * a.cur],
+      vend: ['Near vendor floor', m => { const mt = MT.meta(m.id); return m.qty >= 1 && mt && mt.sell > 0 && m.cur <= mt.sell * 1.15; }],
+    };
+    const P = PRE[preset] || PRE.all;
+    let rows = Object.values(metrics).filter(m => m.cur >= f.min * 10000 && m.qty >= f.qty && P[1](m) && (!f.q || (nameOf(m.id) + ' ' + tickOf(m.id)).toLowerCase().includes(f.q.toLowerCase())));
+    rows.sort(P[2] || ((a, b) => (b[k] || 0) - (a[k] || 0))); const total = rows.length; rows = rows.slice(0, 250);
+    const presetBar = `<div class="bar presets">${Object.entries(PRE).map(([key, v]) => `<button class="chip ${preset === key ? 'on' : ''}" data-pre="${key}">${v[0]}</button>`).join('')}${preset === 'over' || preset === 'ob' ? '<span class="mut">RSI needs 15+ days of data per item</span>' : ''}${preset === 'vol' && !S.tape ? '<span class="mut">needs hourly auto-tracking</span>' : ''}</div>`;
+    el.innerHTML = presetBar + `<div class="bar"><input id="sq" placeholder="Filter name / symbol" value="${esc(f.q)}"><label class="mut">Min price <input id="smin" type="number" min="0" step="0.1" value="${f.min || ''}" style="width:70px">g</label><label class="mut">Min listed <input id="sqty" type="number" min="0" value="${f.qty}" style="width:60px"></label><span class="mut">${total.toLocaleString()} match &middot; showing ${rows.length}</span></div>
       <table class="t"><thead><tr><th>Symbol</th>${th('cur', 'Last', 'scr')}${th('d1', 'Chg', 'scr')}${th('slope', 'Trend/d', 'scr')}${th('supply', 'Supply', 'scr')}${th('qty', 'Listed', 'scr')}${th('vsFair', 'vs fair', 'scr')}${th('days', 'Days', 'scr')}${th('score', 'Score', 'scr')}</tr></thead><tbody>
       ${rows.map(m => `<tr data-id="${m.id}"><td><span class="tk">${esc(tickOf(m.id))}</span> <span class="mut">${esc(nameOf(m.id))}</span></td><td>${money(m.cur)}</td><td>${pct(m.d1)}</td><td>${pct(m.slope)}</td><td>${pct(m.supply, true)}</td><td>${m.qty.toLocaleString()}</td><td>${pct(m.vsFair)}</td><td>${m.days}</td><td>${mtx(m.score)}</td></tr>`).join('')}</tbody></table>`;
   } else if (bottomTab === 'heat') {
@@ -469,6 +515,16 @@ function renderBottom() {
         <table class="t"><thead><tr><th>Enchant</th><th>Skill</th><th>Known by</th><th>Mat cost</th><th class="l">Mats</th></tr></thead><tbody>
         ${E.map(e => `<tr><td>${e.named ? esc(e.name) : `<a class="info" target="_blank" rel="noopener" href="https://www.wowhead.com/classic/spell=${e.spell}">${esc(e.name)} &#8599;</a>`}</td><td>${e.yellow}</td><td>${e.known.length ? '<span class="up">&#10003; ' + esc(e.known.join(', ')) + '</span>' : '<span class="mut">-</span>'}</td><td>${e.cost == null ? '<span class="mut">no price</span>' : money(e.cost)}</td><td class="l mut">${e.parts.map(p => `${p.n} ${esc(nameOf(p.id))}`).join(', ')}</td></tr>`).join('')}</tbody></table>`;
     }
+  } else if (bottomTab === 'ts') {
+    const tape = S.tape || [];
+    if (!tape.length) { el.innerHTML = '<div class="hint">Time &amp; sales comes from hourly auto-tracking: each new Blizzard snapshot is compared with the last one, and listings that vanished at or below the lowest ask count as estimated sales. Turn it on with "Midas Terminal - API setup". It fills in after the second snapshot.</div>'; return; }
+    const rows = (tsOnlySel ? tape.filter(t => t.id === sel) : tape).slice(0, 400);
+    const agg = {}; tape.forEach(t => { const a = agg[t.id] || (agg[t.id] = { id: t.id, units: 0, value: 0 }); a.units += t.units; a.value += t.value; });
+    const top = Object.values(agg).sort((a, b) => b.value - a.value).slice(0, 12), totV = tape.reduce((a, t) => a + t.value, 0);
+    el.innerHTML = `<div class="bar"><span>Est. traded (24h) <b>${money(totV)}</b></span><span>${Object.keys(agg).length.toLocaleString()} items</span><label class="mut"><input type="checkbox" id="tssel" ${tsOnlySel ? 'checked' : ''}> Only ${esc(tickOf(sel))}</label><span class="mut">Estimated from listings that disappeared between snapshots (bought, cancelled or expired)</span></div>
+      <div style="display:grid;grid-template-columns:1.6fr 1fr;gap:12px"><table class="t"><thead><tr><th>Time</th><th>Symbol</th><th>Units</th><th>Avg price</th><th>Value</th><th>vs fair</th></tr></thead><tbody>
+      ${rows.map(t => { const m = metrics[t.id], avg = t.value / t.units; return `<tr data-id="${t.id}"><td class="mut">${new Date(t.ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</td><td><span class="tk">${esc(tickOf(t.id))}</span> <span class="mut">${esc(nameOf(t.id))}</span></td><td>${t.units.toLocaleString()}</td><td>${money(avg)}</td><td>${money(t.value)}</td><td>${m ? pct(avg / m.fair - 1) : '-'}</td></tr>`; }).join('')}</tbody></table>
+      <table class="t"><thead><tr><th>Most traded (24h)</th><th>Units</th><th>Value</th><th>VWAP</th></tr></thead><tbody>${top.map(a => `<tr data-id="${a.id}"><td><span class="tk">${esc(tickOf(a.id))}</span> <span class="mut">${esc(nameOf(a.id))}</span></td><td>${a.units.toLocaleString()}</td><td>${money(a.value)}</td><td>${money(a.value / a.units)}</td></tr>`).join('')}</tbody></table></div>`;
   } else if (bottomTab === 'logs') {
     const st = window.MIDAS_STATUS || {}, lr = st.lastRun, errs = allErrors();
     el.innerHTML = `<div class="bar"><b>Last collector run:</b> ${lr ? `${new Date(lr.ts * 1000).toLocaleString()} &middot; ${lr.ok ? '<span class="up">OK</span>' : '<span class="dn">FAILED</span> &middot; ' + esc(lr.msg || '')}${lr.ok ? ` &middot; ${(lr.auctions || 0).toLocaleString()} auctions, ${(lr.items || 0).toLocaleString()} items, ${lr.seconds}s` : ''} &middot; v${esc(lr.version || '?')}` : '<span class="mut">none yet (auto-tracking off, or the collector has not run)</span>'}
@@ -496,7 +552,7 @@ function renderBottom() {
 // ---------------------------------------------------------------- markets overview
 function renderMarkets() {
   const el = $('#markets'), B = MT.breadth(metrics);
-  const all = Object.values(metrics).filter(m => m.cur >= 100 && m.days >= 2 && m.qty >= 5);
+  const all = Object.values(metrics).filter(MT.inU);
   const list = (title, rows, f) => `<div class="card"><h4>${title}</h4><table class="t"><tbody>${rows.map(m => `<tr data-id="${m.id}" data-go="1"><td><span class="tk">${esc(tickOf(m.id))}</span> <span class="mut">${esc(nameOf(m.id)).slice(0, 22)}</span></td><td>${mtx(m.cur)}</td><td>${f(m)}</td></tr>`).join('')}</tbody></table></div>`;
   const tot = B.adv + B.dec + B.unch || 1;
   const p5 = ser => ser.length > 5 ? ser[ser.length - 1][1] / ser[ser.length - 6][1] - 1 : null;
@@ -527,6 +583,99 @@ function renderMarkets() {
     `<div class="card span4"><h4>UNUSUAL ACTIVITY</h4>${news.slice(0, 25).map(n => `<div class="news" data-id="${n[2]}" data-go="1"><span class="${n[3]}">&#9679;</span> ${n[1]}</div>`).join('') || '<div class="hint">Nothing unusual since the last close.</div>'}</div>`;
   el.querySelectorAll('canvas[data-mix]').forEach(cv => { const s2 = IX[cv.dataset.mix]; spark(cv, s2.ser.map(p => p[1]), s2.chg >= 0); });
 }
+
+// ---------------------------------------------------------------- terminal: function keys, commands, help, universe, theme
+const go = v => { view = v; store.set('view', v); renderAll(); };
+const bt = t => { bottomTab = t; if (view !== 'trade') go('trade'); else { renderBottom(); renderFkeys(); } };
+const FK = [['1', 'MKTS', 'Markets overview', () => go('markets')], ['2', 'TRADE', 'Quote, chart, order book', () => go('trade')], ['3', 'CHARTS', '2x2 chart workspace', () => go('charts')],
+  ['4', 'POS', 'Positions, P&L, your auctions', () => bt('pos')], ['5', 'FLIP', 'Flip finder', () => bt('flip')], ['6', 'CRAFT', 'Craft today', () => bt('craft')],
+  ['7', 'SCRN', 'Screener', () => bt('scr')], ['8', 'T&S', 'Time and sales', () => bt('ts')], ['9', 'ALRT', 'Alerts', () => bt('alert')], ['0', 'LOGS', 'Logs', () => bt('logs')]];
+function renderFkeys() {
+  const on = k => (k === '1' && view === 'markets') || (k === '2' && view === 'trade' && !['pos', 'flip', 'craft', 'scr', 'ts', 'alert', 'logs'].includes(bottomTab)) || (k === '3' && view === 'charts') ||
+    (view === 'trade' && { 4: 'pos', 5: 'flip', 6: 'craft', 7: 'scr', 8: 'ts', 9: 'alert', 0: 'logs' }[k] === bottomTab);
+  $('#fkeys').innerHTML = FK.map(([k, lab, d]) => `<button data-fk="${k}" title="${esc(d)}" class="${on(k) ? 'on' : ''}"><kbd>${k}</kbd>${esc(lab)}</button>`).join('') +
+    `<button data-cmd="HELP" title="All keys and commands"><kbd>?</kbd>HELP</button>`;
+}
+const CMDS = { MKTS: () => go('markets'), MARKETS: () => go('markets'), TRADE: () => go('trade'), CHARTS: () => go('charts'), POS: () => bt('pos'), FLIP: () => bt('flip'), CRAFT: () => bt('craft'),
+  SCRN: () => bt('scr'), SCREEN: () => bt('scr'), TS: () => bt('ts'), TAPE: () => bt('ts'), ALRT: () => bt('alert'), ALERTS: () => bt('alert'), LOGS: () => bt('logs'), HEAT: () => bt('heat'),
+  ACCT: () => bt('acct'), FARM: () => bt('farm'), HELP: () => showHelp(), THEME: () => toggleTheme(), UNIV: () => toggleUniv() };
+function runCommand(txt) {
+  const t = txt.trim(), U = t.toUpperCase(); if (!t) return false;
+  if (CMDS[U]) { CMDS[U](); return true; }
+  let m = U.match(/^ALERT\s+(.+?)\s*([<>])\s*([\d.]+)\s*G?$/);
+  if (m) { const id = findItem(m[1]); if (!id) { flash('No match for ' + m[1]); return true; } alerts.push({ id: +id, op: m[2] === '<' ? 'below' : 'above', price: toCopper(m[3]) }); store.set('alerts', alerts); checkAlerts(); flash(`Alert: ${tickOf(id)} ${m[2] === '<' ? 'below' : 'above'} ${m[3]}g`); return true; }
+  m = t.match(/^WL\s+(.+)$/i);
+  if (m) { const n = m[1].trim(); if (!wls.lists[n] && n !== 'Midas watch') wls.lists[n] = []; wls.active = n; saveWls(); leftTab = 'watch'; if (view !== 'trade') go('trade'); else renderWL(); flash('Watchlist: ' + n); return true; }
+  m = U.match(/^(.+?)\s+(GP|GO|DES|BOOK|TKT|TS)$/);
+  if (m) { const id = findItem(m[1]); if (id) { rtab = { DES: 'sum', BOOK: 'l2', TKT: 'tkt' }[m[2]] || rtab; store.set('rtab', rtab); if (m[2] === 'TS') { tsOnlySel = true; sel = +id; bt('ts'); } else select(id); return true; } }
+  const id = findItem(t); if (id) { select(id); return true; }
+  flash('Unknown ticker or command: ' + t); return true;
+}
+function showHelp() {
+  $('#helpbox').innerHTML = `<h3>MIDAS TERMINAL - KEYS &amp; COMMANDS</h3>
+    <table><tr><td><kbd>1</kbd>-<kbd>0</kbd></td><td>${FK.map(f => `<kbd>${f[0]}</kbd> ${f[1]}`).join(' &nbsp; ')}</td></tr>
+    <tr><td><kbd>/</kbd></td><td>Command line (type a ticker or a command, press Enter)</td></tr>
+    <tr><td><kbd>&uarr;</kbd> <kbd>&darr;</kbd></td><td>Move through the watchlist, or through search results</td></tr>
+    <tr><td><kbd>Esc</kbd></td><td>Close this / leave the command line</td></tr></table>
+    <h3 style="margin-top:14px">COMMANDS</h3><table>
+    <tr><td><code>RUNE</code></td><td>Open a ticker (or type part of an item name)</td></tr>
+    <tr><td><code>RUNE DES</code> / <code>BOOK</code> / <code>TKT</code> / <code>TS</code></td><td>Ticker + summary, order book, trade ticket, or its time &amp; sales</td></tr>
+    <tr><td><code>ALERT RUNE &lt; 5</code></td><td>Price alert in gold (<code>&gt;</code> for above)</td></tr>
+    <tr><td><code>WL Flips</code></td><td>Switch to (or create) the watchlist "Flips"</td></tr>
+    <tr><td><code>MKTS TRADE CHARTS POS FLIP CRAFT SCRN TS ALRT LOGS HEAT ACCT FARM</code></td><td>Jump to a screen</td></tr>
+    <tr><td><code>UNIV</code></td><td>Universe filter: minimum price / listed / days for movers, ticker and screens</td></tr>
+    <tr><td><code>THEME</code></td><td>Dark or Bloomberg amber</td></tr></table>
+    <p class="mut">Charts workspace: click a panel to make it active, then pick items from search - they load into the active panel. Click any column header in any table to sort.</p>`;
+  $('#help').classList.add('show');
+}
+function toggleTheme() { theme = theme === 'bbg' ? 'dark' : 'bbg'; store.set('theme', theme); document.documentElement.dataset.theme = theme === 'bbg' ? 'bbg' : ''; renderAll(); }
+function univCount() { const n = $('#u_n'); if (n) n.textContent = `${Object.values(metrics).filter(MT.inU).length.toLocaleString()} of ${Object.keys(metrics).length.toLocaleString()} items pass`; }
+function toggleUniv() {
+  const u = MT.universe, el = $('#univ');
+  el.innerHTML = `<b>Universe filter</b><p class="mut" style="margin:4px 0 8px">Only items passing these count in movers, breadth, the ticker and screens.</p>
+    <label>Min price (silver)<input id="u_p" type="number" min="0" step="1" value="${u.minPrice}"></label><label>Min listed<input id="u_q" type="number" min="0" value="${u.minListed}"></label><label>Min days of data<input id="u_d" type="number" min="1" value="${u.minDays}"></label>
+    <p class="mut" style="margin:6px 0 0" id="u_n"></p>`;
+  univCount();
+  el.classList.toggle('show');
+}
+
+// ---------------------------------------------------------------- charts workspace (2x2, linked to search)
+function renderCharts() {
+  const el = $('#charts');
+  const fill = [sel, ...(wls.lists[wls.active] || []), ...Object.values(metrics).filter(MT.inU).sort((a, b) => b.qty * b.cur - a.qty * a.cur).map(m => m.id)].filter(id => metrics[id]);
+  for (let i = 0; i < 4; i++) if (!slots[i] || !metrics[slots[i]]) slots[i] = fill.find(id => !slots.includes(id)) || fill[0];
+  store.set('slots', slots);
+  el.innerHTML = slots.map((id, i) => { const m = metrics[id]; return `<div class="cslot ${i === activeSlot ? 'on' : ''}" data-slot="${i}"><div class="ch"><b>${esc(tickOf(id))}</b><span class="mut">${esc(nameOf(id))}</span><span>${money(m.cur)}</span>${pct(m.d1)}<span style="flex:1"></span>${['1D', '3D', '1W', '1M', '3M', 'All'].map(t => `<button class="tab ${slotTf[i] === t ? 'on' : ''}" data-stf="${i}:${t}">${t}</button>`).join('')}<button class="tab" data-open="${id}" title="Open in Trade">&#8599;</button></div><div class="cv"><canvas></canvas></div></div>`; }).join('');
+  el.querySelectorAll('.cslot').forEach((d, i) => drawChartOn(d.querySelector('canvas'), slots[i], { tf: slotTf[i], ctype, ov: { ma7: true, fair: true } }));
+}
+
+// ---------------------------------------------------------------- estimated sales map, price flash, generic column sort
+function soldMap() { const m = {}; (S.tape || []).forEach(t => { m[t.id] = (m[t.id] || 0) + t.units; }); return m; }
+function applyFlash(root) {
+  if (!Object.keys(changed).length) return;
+  (root || document).querySelectorAll('[data-id]').forEach(r => { const c = changed[r.dataset.id]; if (c) { r.classList.remove('flu', 'fld'); void r.offsetWidth; r.classList.add(c > 0 ? 'flu' : 'fld'); } });
+}
+function cellVal(td) {
+  if (td.dataset.v != null) return +td.dataset.v;
+  let t = td.textContent.trim().replace(/,/g, '');
+  let m = t.match(/^([+-]?[\d.]+)%/); if (m) return +m[1];
+  const neg = /^-/.test(t); t = t.replace(/^-/, '');
+  const re = /([\d.]+)(k?)\s*([gsc])\b/g; let v = 0, hit = false, x;
+  while ((x = re.exec(t))) { hit = true; v += parseFloat(x[1]) * (x[2] ? 1000 : 1) * ({ g: 10000, s: 100, c: 1 }[x[3]]); }
+  if (hit) return neg ? -v : v;
+  m = t.match(/^[\d.]+(?=\s|$|x|d\b)/); if (m) return (neg ? -1 : 1) * parseFloat(m[0]);
+  return td.textContent.trim().toLowerCase();
+}
+document.addEventListener('click', e => {
+  const th = e.target.closest('table.t th'); if (!th || th.dataset.sort) return;
+  const table = th.closest('table'), body = table.tBodies[0]; if (!body) return;
+  const idx = [...th.parentNode.children].indexOf(th), dir = th.dataset.dir === 'desc' ? 'asc' : 'desc';
+  th.parentNode.querySelectorAll('th').forEach(h => { delete h.dataset.dir; h.classList.remove('on'); h.textContent = h.textContent.replace(/ [▲▼]$/, ''); });
+  th.dataset.dir = dir; th.classList.add('on'); th.textContent += dir === 'desc' ? ' ▼' : ' ▲';
+  const rows = [...body.rows].filter(r => r.cells.length > idx);
+  rows.sort((a, b) => { const x = cellVal(a.cells[idx]), y = cellVal(b.cells[idx]); const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y)); return dir === 'desc' ? -c : c; });
+  rows.forEach(r => body.appendChild(r));
+});
 
 // ---------------------------------------------------------------- alerts
 function checkAlerts() {
@@ -561,15 +710,27 @@ function findItem(q) {
 }
 
 // ---------------------------------------------------------------- events
-function select(id) { id = +id; if (!metrics[id]) return; sel = id; $('#qres').style.display = 'none'; if (view !== 'trade') { view = 'trade'; store.set('view', view); renderAll(); return; } renderWL(); renderQuote(); if (['alert'].includes(bottomTab)) renderBottom(); }
+function select(id) { id = +id; if (!metrics[id]) return; sel = id; $('#qres').style.display = 'none';
+  if (view === 'charts') { slots[activeSlot] = id; store.set('slots', slots); renderCharts(); return; }
+  if (view !== 'trade') { view = 'trade'; store.set('view', view); renderAll(); return; } renderWL(); renderQuote(); if (['alert'].includes(bottomTab)) renderBottom(); }
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-cm],[data-cp],[data-view],[data-rt],[data-star],[data-id],[data-src],[data-fs],[data-tf],[data-ct],[data-ov],[data-lt],[data-bt],[data-sort],[data-act],[data-delalert]');
+  const t = e.target.closest('[data-fk],[data-cmd],[data-slot],[data-stf],[data-open],[data-wlact],[data-pre],[data-cm],[data-cp],[data-view],[data-rt],[data-star],[data-id],[data-src],[data-fs],[data-tf],[data-ct],[data-ov],[data-lt],[data-bt],[data-sort],[data-act],[data-delalert]');
+  if (!e.target.closest('#univw')) $('#univ').classList.remove('show');
+  if (e.target.id === 'help') { $('#help').classList.remove('show'); return; }
   if (!t) { if (!e.target.closest('#sw')) $('#qres').style.display = 'none'; return; }
   const ds = t.dataset;
+  if (ds.fk) { const f = FK.find(x => x[0] === ds.fk); if (f) f[3](); return; }
+  if (ds.cmd) { runCommand(ds.cmd); return; }
+  if (ds.stf) { const [i, v] = ds.stf.split(':'); slotTf[+i] = v; activeSlot = +i; store.set('slotTf', slotTf); renderCharts(); return; }
+  if (ds.open) { sel = +ds.open; go('trade'); return; }
+  if (ds.slot != null && !ds.id) { activeSlot = +ds.slot; document.querySelectorAll('.cslot').forEach((c, i) => c.classList.toggle('on', i === activeSlot)); sel = slots[activeSlot]; return; }
+  if (ds.wlact === 'new') { const n = prompt0('New watchlist name'); return; }
+  if (ds.wlact === 'del') { if (wls.active === 'Midas watch') return; if (Object.keys(wls.lists).length < 2) { flash('Keep at least one watchlist'); return; } delete wls.lists[wls.active]; wls.active = Object.keys(wls.lists)[0]; saveWls(); renderWL(); return; }
+  if (ds.pre) { preset = ds.pre; store.set('preset', preset); renderBottom(); return; }
   if (ds.view) { view = ds.view; store.set('view', view); renderAll(); return; }
   if (ds.rt) { rtab = ds.rt; store.set('rtab', rtab); renderRight(); return; }
   if (ds.id && ds.go) { view = 'trade'; store.set('view', view); sel = +ds.id; renderAll(); return; }
-  if (ds.star) { const id = +ds.star; stars = stars.includes(id) ? stars.filter(x => x !== id) : [...stars, id]; store.set('stars', stars); renderWL(); renderQuote(); return; }
+  if (ds.star) { const id = +ds.star, L = wls.lists[wls.active], k = L.indexOf(id); if (k >= 0) L.splice(k, 1); else L.push(id); saveWls(); renderWL(); if (view === 'trade') renderQuote(); flash((k >= 0 ? 'Removed from ' : 'Added to ') + wls.active); return; }
   if (ds.src) { srcOn[ds.src] = !srcOn[ds.src]; store.set('src', srcOn); renderBottom(); return; }
   if (ds.fs) { farmSort = ds.fs; store.set('farmSort', farmSort); renderBottom(); return; }
   if (ds.tf) { tf = ds.tf; store.set('tf', tf); renderQuote(); return; }
@@ -602,11 +763,17 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => { if (e.target.id === 'tc') calcTicket(); if (e.target.id === 'cknown') { craftKnown = e.target.checked; store.set('craftKnown', craftKnown); renderBottom(); } });
 document.addEventListener('keydown', e => {
   const q = $('#q');
+  if (e.key === 'Escape') { $('#help').classList.remove('show'); $('#univ').classList.remove('show'); if (document.activeElement && document.activeElement.closest('#univ')) document.activeElement.blur(); }
   if (e.key === '/' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); q.focus(); q.select(); return; }
+  if (/^[0-9]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) { const f = FK.find(x => x[0] === e.key); if (f) { e.preventDefault(); f[3](); } return; }
+  if (e.key === '?' && document.activeElement.tagName !== 'INPUT') { showHelp(); return; }
   if (document.activeElement === q) {
     const items = [...document.querySelectorAll('#qres div[data-id]')];
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); qi = Math.max(0, Math.min(items.length - 1, qi + (e.key === 'ArrowDown' ? 1 : -1))); items.forEach((d, i) => d.classList.toggle('on', i === qi)); }
-    if (e.key === 'Enter') { const id = (items[qi] || items[0] || {}).dataset ? (items[qi] || items[0]).dataset.id : findItem(q.value); if (id) { select(id); q.value = ''; q.blur(); } }
+    if (e.key === 'Enter') {
+      if (qi >= 0 && items[qi]) select(items[qi].dataset.id); else runCommand(q.value);
+      q.value = ''; q.blur(); $('#qres').style.display = 'none';
+    }
     if (e.key === 'Escape') { $('#qres').style.display = 'none'; q.blur(); }
     return;
   }
@@ -618,6 +785,26 @@ document.addEventListener('keydown', e => {
   }
 });
 $('#scope').addEventListener('change', e => selectScope(e.target.value));
+$('#univbtn').addEventListener('click', e => { e.stopPropagation(); toggleUniv(); });
+document.addEventListener('change', e => {
+  if (e.target.id === 'wlsel') { wls.active = e.target.value; if (wls.active !== 'Midas watch') saveWls(); else store.set('wls', wls); renderWL(); }
+  if (e.target.id === 'tssel') { tsOnlySel = e.target.checked; renderBottom(); }
+});
+document.addEventListener('input', e => {
+  if (['u_p', 'u_q', 'u_d'].includes(e.target.id)) {
+    MT.universe.minPrice = +$('#u_p').value || 0; MT.universe.minListed = +$('#u_q').value || 0; MT.universe.minDays = Math.max(1, +$('#u_d').value || 1);
+    store.set('univ', MT.universe); univCount(); if (view === 'markets') renderMarkets(); else if (view === 'trade') { renderWL(); renderBottom(); }
+  }
+});
+// new watchlist: inline name box (browser prompt() is blocked in some app windows)
+function prompt0(label) {
+  const bar = $('#wl .wlbar'); if (!bar) return;
+  bar.innerHTML = `<input id="wlnew" placeholder="${esc(label)}" style="flex:1"><button class="btn2" id="wlok">Add</button>`;
+  const inp = $('#wlnew'); inp.focus();
+  const done = () => { const n = inp.value.trim(); if (n && n !== 'Midas watch') { if (!wls.lists[n]) wls.lists[n] = []; wls.active = n; saveWls(); } renderWL(); };
+  $('#wlok').onclick = done; inp.onkeydown = ev => { if (ev.key === 'Enter') done(); if (ev.key === 'Escape') renderWL(); };
+}
+setInterval(() => { if (S) renderFeed(); }, 30000);
 $('#chart').addEventListener('mousemove', chartMove);
 $('#chart').addEventListener('mouseleave', () => drawChart());
 $('#loadbtn').addEventListener('click', () => $('#file').click());
@@ -643,9 +830,12 @@ async function readFiles(list) {
 }
 function rebuild() {
   const keep = sel;
+  prevCur = {}; Object.values(metrics).forEach(m => { prevCur[m.id] = m.cur; });
   if (files.midas || window.MIDAS_API) setModel(MT.buildModel(files, window.MIDAS_API || null));
   else if (window.MIDAS_MODEL) setModel(window.MIDAS_MODEL);
   if (keep && metrics[keep]) select(keep);
+  changed = {}; Object.values(metrics).forEach(m => { const p = prevCur[m.id]; if (p && p !== m.cur) changed[m.id] = m.cur > p ? 1 : -1; });
+  applyFlash(); setTimeout(() => { changed = {}; }, 3000);
 }
 function loadRaw() {
   const R = window.MIDAS_RAW; if (!R || !R.midas) return false;

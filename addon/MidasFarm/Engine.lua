@@ -86,6 +86,22 @@ local function median(t)
   return (s[n / 2] + s[n / 2 + 1]) / 2
 end
 
+-- live price Midas recorded while you browsed the AH (newer than the last full scan), or nil
+local function liveFor(id)
+  local L = MidasDB and MidasDB.live
+  if not L then return nil end
+  if NS._scope == nil then
+    NS._scope = false
+    local me = UnitName("player") or ""
+    for ck, c in pairs(MidasDB.chars or {}) do
+      if c.scope and ck:sub(1, #me) == me then NS._scope = c.scope; break end
+    end
+  end
+  local t = NS._scope and L[NS._scope]
+  return t and t[tostring(id)] or nil
+end
+NS.LiveFor = liveFor
+
 -- returns a metrics table or nil when the item has no recent data
 function NS.Analyze(id, lastScanDay)
   local API = _G.MidasAPI
@@ -99,6 +115,10 @@ function NS.Analyze(id, lastScanDay)
   for i, h in ipairs(hist) do lows[i] = h.low end
   local info = API.GetMarketInfo(id)
   local cur = (info and info.current) or last.low
+  local live = liveFor(id)
+  local lastScan = API.GetLastScanTime and API.GetLastScanTime() or 0
+  local isLive = false
+  if live and live.p and live.p > 0 and live.ts and live.ts > lastScan then cur = live.p; isLive = true end
   local fair = median(lows)
   if not (cur and cur > 0 and fair and fair > 0) then return nil end
 
@@ -143,7 +163,7 @@ function NS.Analyze(id, lastScanDay)
   return {
     id = id, cur = cur, fair = fair, d1 = d1, slope = slope, supply = supply, qty = qty,
     days = #hist, conf = conf, vsFair = vsFair, score = score, heat = heat,
-    liquidity = info and info.liquidity, odds = info and info.odds,
+    liquidity = info and info.liquidity, odds = info and info.odds, live = isLive,
   }
 end
 

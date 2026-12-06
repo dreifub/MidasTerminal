@@ -46,7 +46,8 @@ Then:
 ## 3. Check it's working
 
 - Open **Midas Terminal**. The pill in the top bar should say **Blizzard API · Xm ago** with a **green dot**.
-- A Windows scheduled task named **Midas Terminal Collector** runs every hour while you're signed in to Windows. You don't need WoW or the dashboard open, and it catches up after sleep or a reboot.
+- A Windows scheduled task named **Midas Terminal Collector** checks every 5 minutes while you're signed in to Windows. It makes no network calls until a new snapshot is due (Blizzard publishes about hourly), then downloads it within minutes. You don't need WoW or the dashboard open, and it catches up after sleep or a reboot.
+- The top bar shows `LIVE · AH snapshot Xm ago · next ~Ym`.
 - Charts get hourly points right away. RSI needs about 15 days of history and MACD about 35, so those show "n/a" until then.
 
 ## Which auction house it reads

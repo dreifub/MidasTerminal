@@ -61,6 +61,10 @@ Trends need data. With only a few days of scans, the numbers are rough, and they
 
 **Craft today** (dashboard) and `/farm craft` (in game) rank the most profitable crafts for your professions. Mats are priced at the cheapest of the AH, a vendor, or crafting them yourself, and daily-cooldown crafts are flagged. It also has a **Disenchant finder** and **Enchant costs**. Open each profession window once so Midas learns which recipes your characters know.
 
+## Keys and commands
+
+`1`-`0` switch screens (Markets, Trade, Charts, Positions, Flip, Craft, Screener, Time & sales, Alerts, Logs). `/` opens the command line: type a ticker, or `RUNE DES`, `ALERT RUNE < 5`, `WL Flips`, `THEME`, `UNIV`, `HELP`. Press `?` for the full list.
+
 ## Errors and bug reports
 
 - The dashboard's **Logs** tab lists every error from the collector, launcher, installer and dashboard, each with a **How to fix** hint. A red **⚠ errors** pill in the top bar takes you there.

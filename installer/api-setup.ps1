@@ -24,10 +24,10 @@ if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
 }
 try {
   $act = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument ('"' + (Join-Path $here 'run_hidden.vbs') + '" "' + (Join-Path $here 'collector.ps1') + '"')
-  $trg = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Hours 1)
+  $trg = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 5)
   $set = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
-  Register-ScheduledTask -TaskName 'Midas Terminal Collector' -Action $act -Trigger $trg -Settings $set -Description 'Pulls WoW Forever auction house data for Midas Terminal every hour' -Force | Out-Null
-  Write-Host '  Auto-tracking is on: the collector runs every hour while you are logged in to Windows.' -ForegroundColor Green
+  Register-ScheduledTask -TaskName 'Midas Terminal Collector' -Action $act -Trigger $trg -Settings $set -Description 'Checks every 5 minutes for a new WoW Forever auction house snapshot for Midas Terminal' -Force | Out-Null
+  Write-Host '  Auto-tracking is on: it checks every 5 minutes and downloads each new Blizzard snapshot (about hourly) within minutes.' -ForegroundColor Green
 } catch {
   Write-Host ('  Could not create the scheduled task: ' + $_.Exception.Message) -ForegroundColor Red
   Write-MTError 'setup' ('Scheduled task: ' + $_.Exception.Message); Update-MTStatus

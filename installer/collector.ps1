@@ -85,18 +85,51 @@ function Get-Token {
   $resp = [Text.Encoding]::UTF8.GetString($wc.UploadValues('https://oauth.battle.net/token', 'POST', $form))
   return $ser.DeserializeObject($resp)['access_token']
 }
-function Get-Api($path, $token, $ns = 'dynamic') {
-  $wc = New-Object System.Net.WebClient
-  $wc.Encoding = [Text.Encoding]::UTF8
-  $wc.Headers.Add('Authorization', "Bearer $token")
-  $wc.Headers.Add('Accept-Encoding', 'identity')
+# GET with gzip; $ims (unix seconds) makes it conditional: returns $null with $script:ApiStatus = 304 when unchanged.
+# Sets $script:ApiLastMod (unix seconds) from the Last-Modified header when present.
+function Get-Api($path, $token, $ns = 'dynamic', $ims = 0) {
   $url = "https://$($cfg.region).api.blizzard.com$path" + $(if ($path.Contains('?')) { '&' } else { '?' }) + "namespace=$ns-forever-$($cfg.region)&locale=en_US"
-  return $ser.DeserializeObject($wc.DownloadString($url))
+  $req = [System.Net.HttpWebRequest]::Create($url)
+  $req.Headers.Add('Authorization', "Bearer $token")
+  $req.AutomaticDecompression = [System.Net.DecompressionMethods]::GZip -bor [System.Net.DecompressionMethods]::Deflate
+  $req.Timeout = 120000; $req.ReadWriteTimeout = 300000
+  if ($ims -gt 0) { $req.IfModifiedSince = [DateTimeOffset]::FromUnixTimeSeconds([long]$ims).UtcDateTime }
+  $script:ApiStatus = 200; $script:ApiLastMod = 0
+  try { $resp = $req.GetResponse() }
+  catch {
+    $ex = $_.Exception
+    while ($ex -and -not ($ex -is [System.Net.WebException])) { $ex = $ex.InnerException }
+    if ($ex -and $ex.Response -and [int]$ex.Response.StatusCode -eq 304) { $script:ApiStatus = 304; $ex.Response.Close(); return $null }
+    throw
+  }
+  try {
+    $lm = $resp.Headers['Last-Modified']
+    if ($lm) {
+      try { $script:ApiLastMod = [DateTimeOffset]::new([DateTime]::SpecifyKind([DateTime]::ParseExact($lm, 'r', [Globalization.CultureInfo]::InvariantCulture), [DateTimeKind]::Utc)).ToUnixTimeSeconds() } catch { }
+    }
+    $sr = New-Object IO.StreamReader($resp.GetResponseStream(), [Text.Encoding]::UTF8)
+    $body = $sr.ReadToEnd(); $sr.Close()
+  } finally { $resp.Close() }
+  return $ser.DeserializeObject($body)
 }
 
 # ---- collect ---------------------------------------------------------------------
 $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 $day = ([datetime]::Now.Date - [datetime]'2020-01-01').Days       # Midas day index (local days since 2020-01-01)
+
+# Blizzard publishes a new auction snapshot about once an hour. The task runs every 5 minutes:
+# no network at all until a snapshot is due, then a conditional request that only downloads when it changed.
+$statePath = Join-Path $dataDir 'state.json'
+$state = [ordered]@{ lastMod = [long]0; lastPull = [long]0; lastCheck = [long]0; checks = [long]0 }
+if (Test-Path $statePath) {
+  try { $st = Get-Content $statePath -Raw | ConvertFrom-Json; foreach ($k in @('lastMod', 'lastPull', 'lastCheck', 'checks')) { if ($null -ne $st.$k) { $state[$k] = [long]$st.$k } } } catch { }
+}
+function Save-State { try { [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false))) } catch { } }
+if (-not $Test -and $state.lastMod -gt 0 -and ($now - $state.lastMod) -lt 50 * 60) {
+  $state.lastCheck = $now; Save-State; Update-MTStatus
+  exit 0   # next snapshot not due yet
+}
+
 try { $token = Get-Token } catch { Fail ('Login to the Battle.net API failed: ' + $_.Exception.Message) 2 }
 
 # per item: low unit price, units, auctions, and price ladder (price -> units)
@@ -118,10 +151,22 @@ function Add-Listing([int]$id, [long]$unit, [long]$q) {
   if ($l.ContainsKey($unit)) { $l[$unit] += $q } else { $l[$unit] = $q }
 }
 
+$first = $true; $snapAt = [long]0
 foreach ($house in $cfg.houses) {
   foreach ($kind in @('', '/commodities')) {
-    try { $res = Get-Api "/data/wow/ruleset/$($cfg.ruleset)/auctions/$house$kind" $token }
-    catch { $m = "House $house$kind failed: $($_.Exception.Message)"; Log $m; Write-MTError 'collector' $m; continue }
+    $ims = if ($first -and -not $Test) { $state.lastMod } else { 0 }
+    try { $res = Get-Api "/data/wow/ruleset/$($cfg.ruleset)/auctions/$house$kind" $token 'dynamic' $ims }
+    catch { $m = "House $house$kind failed: $($_.Exception.Message)"; Log $m; Write-MTError 'collector' $m; $first = $false; continue }
+    if ($first) {
+      $first = $false
+      $snapAt = if ($script:ApiLastMod -gt 0) { [long]$script:ApiLastMod } else { [long]$now }
+      if (-not $Test -and ($script:ApiStatus -eq 304 -or ($script:ApiLastMod -gt 0 -and $script:ApiLastMod -le $state.lastMod))) {
+        $state.lastCheck = $now; $state.checks = $state.checks + 1; Save-State; Update-MTStatus
+        Log 'No new snapshot yet'
+        exit 0
+      }
+    }
+    if ($null -eq $res) { continue }
     if (-not $res.ContainsKey('auctions') -or $null -eq $res['auctions']) { continue }
     foreach ($a in $res['auctions']) {
       $item = $a['item']; if ($null -eq $item) { continue }
@@ -198,22 +243,46 @@ if ($loaded -is [System.Collections.IDictionary]) {
     if (-not ($it.Value -is [System.Collections.IDictionary])) { $dropped++; continue }
     $days = New-Object 'System.Collections.Generic.Dictionary[string,object]'
     foreach ($kv in $it.Value.GetEnumerator()) {
-      try { [void][int]$kv.Key; $v = $kv.Value; if (-not ($v -is [array]) -or $v.Count -lt 5) { throw 'bad' }; $a = New-Object 'long[]' 5; for ($j = 0; $j -lt 5; $j++) { $a[$j] = [long]$v[$j] }; $days[[string]$kv.Key] = $a } catch { $dropped++ }
+      try { [void][int]$kv.Key; $v = $kv.Value; if (-not ($v -is [array]) -or $v.Count -lt 5) { throw 'bad' }; $a = New-Object 'long[]' 7; for ($j = 0; $j -lt 5; $j++) { $a[$j] = [long]$v[$j] }; if ($v.Count -ge 7) { $a[5] = [long]$v[5]; $a[6] = [long]$v[6] }; $days[[string]$kv.Key] = $a } catch { $dropped++ }
     }
     if ($days.Count) { $candles[[string]$it.Key] = $days }
   }
 }
+# ---- estimated sales: compare the previous snapshot's order book with this one ----------------------
+# Units that vanished from price levels at or below the new lowest ask were bought (or cancelled/expired),
+# so this is an estimate - the AH has no public trade log.
+$prevBook = Load-Json 'book.json'
+$sold = New-Object 'System.Collections.Generic.Dictionary[int,object]'
+$prevAt = [long]0
+if ($prevBook -is [System.Collections.IDictionary] -and $prevBook.ContainsKey('items') -and $state.lastPull -gt 0 -and ($now - $state.lastPull) -lt 6 * 3600) {
+  $prevAt = [long]$prevBook['at']
+  foreach ($kv in $prevBook['items'].GetEnumerator()) {
+    try {
+      $id = [int]$kv.Key; $arr = $kv.Value; $u = [long]0; $val = [long]0
+      $has = $lad.ContainsKey($id); $nl = if ($has) { [long]$low[$id] } else { [long]::MaxValue }
+      for ($j = 0; $j + 1 -lt $arr.Count; $j += 2) {
+        $p = [long]$arr[$j]; $q = [long]$arr[$j + 1]
+        if ($p -lt $nl) { $gone = $q }
+        else { $nq = [long]0; if ($has) { $t = [long]0; if ($lad[$id].TryGetValue($p, [ref]$t)) { $nq = $t } }; $gone = [math]::Max([long]0, $q - $nq) }
+        if ($gone -gt 0) { $u += $gone; $val += $gone * $p }
+      }
+      if ($u -gt 0) { $e = New-Object 'long[]' 2; $e[0] = $u; $e[1] = $val; $sold[$id] = $e }
+    } catch { }
+  }
+}
+
 $dk = [string]$day
 foreach ($id in $low.Keys) {
   $k = [string]$id; $p = [long]$low[$id]
   if (-not $candles.ContainsKey($k)) { $candles[$k] = New-Object 'System.Collections.Generic.Dictionary[string,object]' }
   $c = $candles[$k]
-  $a = New-Object 'long[]' 5
+  $a = New-Object 'long[]' 7
   if ($c.ContainsKey($dk)) {
     $o = $c[$dk]
-    $a[0] = [long]$o[0]; $a[1] = [math]::Max([long]$o[1], $p); $a[2] = [math]::Min([long]$o[2], $p)
+    $a[0] = [long]$o[0]; $a[1] = [math]::Max([long]$o[1], $p); $a[2] = [math]::Min([long]$o[2], $p); $a[5] = [long]$o[5]; $a[6] = [long]$o[6]
   } else { $a[0] = $p; $a[1] = $p; $a[2] = $p }
   $a[3] = $p; $a[4] = [long]$qty[$id]
+  if ($sold.ContainsKey($id)) { $a[5] += $sold[$id][0]; $a[6] += $sold[$id][1] }
   $c[$dk] = $a
 }
 $sb = New-Object System.Text.StringBuilder
@@ -228,13 +297,34 @@ foreach ($k in @($candles.Keys)) {
   foreach ($kv in $c.GetEnumerator()) {
     if (-not $f2) { [void]$sb.Append(',') }; $f2 = $false
     $v = $kv.Value
-    [void]$sb.Append('"').Append($kv.Key).Append('":[').Append([string][long]$v[0]).Append(',').Append([string][long]$v[1]).Append(',').Append([string][long]$v[2]).Append(',').Append([string][long]$v[3]).Append(',').Append([string][long]$v[4]).Append(']')
+    [void]$sb.Append('"').Append($kv.Key).Append('":[').Append([string][long]$v[0]).Append(',').Append([string][long]$v[1]).Append(',').Append([string][long]$v[2]).Append(',').Append([string][long]$v[3]).Append(',').Append([string][long]$v[4]).Append(',').Append([string][long]$v[5]).Append(',').Append([string][long]$v[6]).Append(']')
   }
   [void]$sb.Append('}')
 }
 [void]$sb.Append('}')
 $candlesJson = $sb.ToString()
 Save-Text (Join-Path $dataDir 'candles.json') $candlesJson
+
+# tape: [ts, item, units, value] per item per snapshot, last 24 hours
+$tape = New-Object System.Collections.ArrayList
+$oldTape = Load-Json 'tape.json'
+if ($oldTape -is [array]) { foreach ($t in $oldTape) { try { if ($now - [long]$t[0] -le 86400) { $e = New-Object 'long[]' 4; for ($j = 0; $j -lt 4; $j++) { $e[$j] = [long]$t[$j] }; [void]$tape.Add($e) } } catch { $dropped++ } } }
+foreach ($kv in $sold.GetEnumerator()) { $e = New-Object 'long[]' 4; $e[0] = [long]$snapAt; $e[1] = [long]$kv.Key; $e[2] = $kv.Value[0]; $e[3] = $kv.Value[1]; [void]$tape.Add($e) }
+$sb = New-Object System.Text.StringBuilder; [void]$sb.Append('['); $first2 = $true
+foreach ($e in $tape) { if (-not $first2) { [void]$sb.Append(',') }; $first2 = $false; [void]$sb.Append('[').Append([string]$e[0]).Append(',').Append([string]$e[1]).Append(',').Append([string]$e[2]).Append(',').Append([string]$e[3]).Append(']') }
+[void]$sb.Append(']'); $tapeJson = $sb.ToString()
+Save-Text (Join-Path $dataDir 'tape.json') $tapeJson
+
+# this snapshot's book (cheapest 40 levels) for the next diff
+$sb = New-Object System.Text.StringBuilder; [void]$sb.Append('{"at":').Append([string][long]$snapAt).Append(',"items":{'); $first2 = $true
+foreach ($id in $lad.Keys) {
+  if (-not $first2) { [void]$sb.Append(',') }; $first2 = $false
+  [void]$sb.Append('"').Append([string]$id).Append('":['); $n = 0
+  foreach ($kv in $lad[$id].GetEnumerator()) { if ($n) { [void]$sb.Append(',') }; [void]$sb.Append([string][long]$kv.Key).Append(',').Append([string][long]$kv.Value); $n++; if ($n -ge 40) { break } }
+  [void]$sb.Append(']')
+}
+[void]$sb.Append('}}')
+Save-Text (Join-Path $dataDir 'book.json') $sb.ToString()
 
 # ---- dashboard file ------------------------------------------------------------------
 # hourly series transposed per item: { id: [[snapIndex, low, units], ...] }
@@ -279,8 +369,8 @@ $bookJson = $sb.ToString()
 
 $housesJson = (@($cfg.houses) | ForEach-Object { [string][int]$_ }) -join ','
 $js = 'window.MIDAS_API = {"region":' + (JStr $cfg.region) + ',"ruleset":' + [string][int]$cfg.ruleset + ',"houses":[' + $housesJson + ']' +
-  ',"updated":' + [string][long]$now + ',"auctions":' + [string][long]$total + ',"hourlyTs":[' + ($tsParts -join ',') + ']' +
-  ',"hourly":' + $hourlyJson + ',"candles":' + $candlesJson + ',"book":' + $bookJson + '};'
+  ',"updated":' + [string][long]$now + ',"snapshotAt":' + [string][long]$snapAt + ',"prevSnapshotAt":' + [string][long]$prevAt + ',"auctions":' + [string][long]$total + ',"hourlyTs":[' + ($tsParts -join ',') + ']' +
+  ',"hourly":' + $hourlyJson + ',"candles":' + $candlesJson + ',"book":' + $bookJson + ',"tape":' + $tapeJson + '};'
 Save-Text (Join-Path $appDir 'api_data.js') $js
 
 # ---- item names for new Forever items (IDs the bundled Classic list doesn't have) ----------------
@@ -339,7 +429,8 @@ Save-Text (Join-Path $appDir 'item_names.js') ('window.MIDAS_NAMES = ' + $good.T
 
 Log ("names: {0} looked up, {1} not in the API" -f $fetched, $failed)
 if ($dropped) { $m = "Skipped $dropped damaged entries in the saved history (repaired)"; Log $m; Write-MTError 'collector' $m }
-Write-LastRun $true 'OK' ([ordered]@{ auctions = [long]$total; items = [long]$low.Count; snapshots = [long]$snaps.Count; namesFound = [long]$fetched; houses = (@($cfg.houses) -join ',') })
+$state.lastMod = $snapAt; $state.lastPull = $now; $state.lastCheck = $now; $state.checks = 0; Save-State
+Write-LastRun $true 'OK' ([ordered]@{ snapshotAt = [long]$snapAt; sales = [long]$sold.Count;  auctions = [long]$total; items = [long]$low.Count; snapshots = [long]$snaps.Count; namesFound = [long]$fetched; houses = (@($cfg.houses) -join ',') })
 Update-MTStatus
 Log ("OK  houses {0}  auctions {1}  items {2}  snapshots {3}" -f ($cfg.houses -join ','), $total, $low.Count, $snaps.Count)
 if ($Test) {

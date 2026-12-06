@@ -2,7 +2,7 @@
 ## Title: Midas |cffE8B44AFarm|r
 ## Notes: Reads your Midas AH scans, finds price trends and tells you what to farm and craft today - filtered by your professions
 ## Author: Electamage
-## Version: 1.1.0
+## Version: 1.2.0
 ## Dependencies: Midas
 ## SavedVariables: MidasFarmDB
 

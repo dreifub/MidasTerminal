@@ -157,7 +157,10 @@ MT.buildModel = function buildModel(files, api) {
     const H = scopes[c.scope].hold;
     const add = (id, q, where) => { if (!(q > 0)) return; const h = H[id] || (H[id] = { qty: 0, where: {} }); h.qty += q; h.where[where] = (h.where[where] || 0) + q; };
     ['bags', 'bank', 'mail'].forEach(w => Object.entries(c[w] || {}).forEach(([id, q]) => add(id, +q, w)));
-    Object.entries(c.auctions || {}).forEach(([id, a]) => add(id, +(a && a.qty) || 0, 'AH'));
+    Object.entries(c.auctions || {}).forEach(([id, a]) => {
+      add(id, +(a && a.qty) || 0, 'AH');
+      Object.entries((a && a.lv) || {}).forEach(([price, n]) => (scopes[c.scope].myAuctions = scopes[c.scope].myAuctions || []).push({ id: +id, price: +price, n: +n, char: ck.split('-')[0] }));
+    });
   });
 
   // Blizzard API data (hourly collector)
@@ -166,7 +169,8 @@ MT.buildModel = function buildModel(files, api) {
       const m = HOUSES[h]; if (!m) return;
       const want = new RegExp('^Forever ' + (api.region || 'us').toUpperCase() + ' ' + m[0] + ' ' + m[1]);
       const name = Object.keys(scopes).find(k => want.test(k)) || ('Forever ' + (api.region || 'us').toUpperCase() + ' ' + m[0] + ' ' + m[1]);
-      const S = scopeOf(name); S.api = { updated: api.updated, auctions: api.auctions };
+      const S = scopeOf(name); S.api = { updated: api.updated, auctions: api.auctions, snapshotAt: api.snapshotAt || api.updated, prevSnapshotAt: api.prevSnapshotAt || 0 };
+      S.tape = (api.tape || []).map(t => ({ ts: t[0], id: t[1], units: t[2], value: t[3] })).sort((a, b) => b.ts - a.ts);
       const ts = api.hourlyTs;
       Object.entries(api.hourly || {}).forEach(([id, arr]) => {
         const it = S.items[id] || (S.items[id] = { daily: [], pts: [] });
@@ -211,6 +215,7 @@ const DAY0 = new Date(2020, 0, 1).getTime();
 MT.dayOfTs = ts => { const d = new Date(ts * 1000); return Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - DAY0) / 864e5); };
 MT.dayDate = d => new Date(2020, 0, 1 + d);
 
+const median0 = a => { const s = [...a].sort((x, y) => x - y); const n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0; };
 // daily OHLC of the lowest buyout: Midas daily rows, intraday tails, API hourly + API candles
 function buildCandles(it) {
   const D = {};
@@ -223,11 +228,18 @@ function buildCandles(it) {
     if (!c.q && q) c.q = q;
   };
   it.daily.forEach(r => touch(r[0], r[4] || (r[0] * 86400 + 43200), r[3] || r[1], r[2]));
-  it.pts.forEach(p => touch(MT.dayOfTs(p[0]), p[0], p[1], p[2]));
+  const byDay = {};
+  it.pts.forEach(p => { const d = MT.dayOfTs(p[0]); (byDay[d] = byDay[d] || []).push(p); });
+  Object.entries(byDay).forEach(([d, ps]) => {
+    let keep = ps;
+    if (ps.length >= 3) { const med = median0(ps.map(p => p[1])); keep = ps.filter(p => p[1] <= med * 3 && p[1] >= med / 3); it.spikes = (it.spikes || 0) + ps.length - keep.length; }
+    keep.forEach(p => touch(+d, p[0], p[1], p[2]));
+  });
   if (it.apiC) Object.entries(it.apiC).forEach(([d, v]) => {
     const c = D[d];
     if (!c) D[d] = { d: +d, o: v[0], h: v[1], l: v[2], c: v[3], q: v[4], ot: 0, ct: 0 };
     else { c.h = Math.max(c.h, v[1]); c.l = Math.min(c.l, v[2]); }
+    if (v.length >= 7 && v[5] > 0) { D[d].sold = v[5]; D[d].soldVal = v[6]; }
   });
   return Object.values(D).sort((a, b) => a.d - b.d);
 }
@@ -332,6 +344,9 @@ MT.keyStats = function keyStats(id, S, m, IX) {
   let cleared = null; const pts = (it.apiPts || []).filter(p => p[0] > Date.now() / 1000 - 86400);
   if (pts.length >= 2) { cleared = 0; for (let i = 1; i < pts.length; i++) { const d = pts[i - 1][2] - pts[i][2]; if (d > 0) cleared += d; } }
   const book = S.book[id] || [], meta = MT.meta(id);
+  const tp = (S.tape || []).filter(t => t.id === +id && t.ts > Date.now() / 1000 - 86400);
+  const sold24 = tp.length ? tp.reduce((a, t) => a + t.units, 0) : null, vwap = tp.length ? tp.reduce((a, t) => a + t.value, 0) / sold24 : null;
+  if (sold24 != null) cleared = sold24;
   const avgVol10 = (() => { const w = cs.slice(-10).filter(c => c.q); return w.length ? w.reduce((a, c) => a + c.q, 0) / w.length : null; })();
   // technical rating: each indicator votes buy (+1), sell (-1) or neutral
   const votes = [];
@@ -346,7 +361,7 @@ MT.keyStats = function keyStats(id, S, m, IX) {
   votes.push(['Price vs fair', m.vsFair < -.1 ? 1 : m.vsFair > .15 ? -1 : 0]);
   const score = votes.length ? votes.reduce((a, v) => a + v[1], 0) / votes.length : 0;
   const rating = score >= .5 ? 'Strong buy' : score >= .15 ? 'Buy' : score <= -.5 ? 'Strong sell' : score <= -.15 ? 'Sell' : 'Neutral';
-  return { perf, open: lc.o, dayRange: [lc.l, lc.h], r7: rng(7), r30: rng(30), rAll: [m.lo, m.hi], prevClose: m.prevClose,
+  return { sold24, vwap, perf, open: lc.o, dayRange: [lc.l, lc.h], r7: rng(7), r30: rng(30), rAll: [m.lo, m.hi], prevClose: m.prevClose,
     volume: m.qty, avgVol10, listedValue: m.qty * cur, cleared, daysSupply: cleared ? m.qty / cleared : null,
     vol, volAnn: vol != null ? vol * Math.sqrt(365) : null, beta, atr, rsi, mac, bb, bbPct: bb ? (cur - bb.lo) / ((bb.up - bb.lo) || 1) : null, s7, s20,
     ask: book[0] ? book[0][0] : null, askSize: book[0] ? book[0][1] : null, bookUnits: book.reduce((a, l) => a + l[1], 0), spread: book[1] ? book[1][0] / book[0][0] - 1 : null,
@@ -432,10 +447,14 @@ MT.disenchants = function disenchants(S, metrics, vendorDb, cut = 0.05) {
   return out.sort((a, b) => b.profit - a.profit);
 };
 
+// the "universe": items liquid enough to show in movers, ticker and screens (set in the UNIV menu)
+MT.universe = { minPrice: 1, minListed: 10, minDays: 2 };   // price in silver
+MT.inU = m => m && m.cur >= MT.universe.minPrice * 100 && m.qty >= MT.universe.minListed && m.days >= MT.universe.minDays;
+
 // market breadth and movers for the overview page
 MT.breadth = (metrics) => {
   let adv = 0, dec = 0, unch = 0, hi = 0, lo = 0, cap = 0;
-  Object.values(metrics).forEach(m => { if (m.days < 2 || m.qty < 3) return; if (m.d1 > .005) adv++; else if (m.d1 < -.005) dec++; else unch++; if (m.cur >= m.hi) hi++; if (m.cur <= m.lo) lo++; cap += m.cur * m.qty; });
+  Object.values(metrics).forEach(m => { if (!MT.inU(m)) return; if (m.d1 > .005) adv++; else if (m.d1 < -.005) dec++; else unch++; if (m.cur >= m.hi) hi++; if (m.cur <= m.lo) lo++; cap += m.cur * m.qty; });
   return { adv, dec, unch, hi, lo, cap };
 };
 

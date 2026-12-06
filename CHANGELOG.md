@@ -3,6 +3,33 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v1.2.0 - 2026-12-06
+
+### Live market data
+- **Near-live feed.** The collector now checks **every 5 minutes**, but makes no network calls at all until a new Blizzard snapshot is due (Blizzard publishes about hourly). Then it sends a conditional "changed since?" request and only downloads when the snapshot actually changed. New prices reach the terminal within about 5 minutes of Blizzard publishing them, instead of up to an hour later. Downloads are compressed.
+- **Countdown** in the top bar: `LIVE · AH snapshot 6m ago · next ~54m`. It turns `DELAYED` if the feed is behind.
+- **Estimated sales (time & sales).** Each new snapshot's order book is compared with the previous one. Units that disappeared at or below the lowest ask count as sales, which gives a real **sold volume** for the first time:
+  - a new **Time & sales** tab with an estimated sales feed, 24h traded value, and most traded items with VWAP
+  - **Est. sold 24h** and **VWAP** in the Summary panel
+  - chart volume bars show **estimated units sold** instead of units listed once the data exists
+  - a **Selling fast** screener preset
+  - These are estimates: cancelled and expired listings look the same as sales.
+- **Prices flash** green or red when new data changes them.
+- **In game:** the `/farm` window uses live prices Midas records while you browse the AH when they're newer than the last full scan, marked with a green `*`.
+
+### Trading-terminal workflow
+- **Number keys 1-0** with a Bloomberg-style function-key bar: `1` Markets, `2` Trade, `3` Charts, `4` Positions, `5` Flip, `6` Craft, `7` Screener, `8` Time & sales, `9` Alerts, `0` Logs.
+- **Command line** (`/`): type a ticker and press Enter, or `RUNE DES` / `BOOK` / `TKT` / `TS`, `ALERT RUNE < 5`, `WL Flips`, `MKTS`, `FLIP`, `CRAFT`, `HELP`, `THEME`, `UNIV`. `?` shows all keys and commands.
+- **Charts workspace (`3`):** a 2×2 grid of linked charts. Click a panel, then pick an item and it loads there. Each panel has its own timeframe.
+- **Universe filter (UNIV):** minimum price, units listed and days of data. Movers, breadth, the unusual-activity feed and screens only count items that pass, so a 2-copper item jumping 500% no longer fills the gainers list.
+- **One-scan spikes** are smoothed out of the daily candles.
+- **Every table sorts.** Click any column header, and click again to reverse.
+- **Multiple named watchlists** (`+` to create, `WL name` to switch) with a 30-day range bar on each row. Your Midas watch list is available as its own list.
+- **Screener presets:** Gainers, Losers, Oversold (RSI < 30), Overbought (RSI > 70), Below fair + supply falling, New tracked high, Selling fast, Near vendor floor.
+- **Order book walls:** large listings that act as a price ceiling are marked `WALL` in Level 2.
+- **Positions:** a summary bar with market value, day P&L, unrealized P&L and **realized P&L** from your logged AH sales. A **Your auctions** table shows each listing against the current best ask, with **Undercut by X** warnings.
+- **Bloomberg theme:** amber on black with a monospace font. Switch with `THEME`.
+
 ## v1.1.0 - 2026-12-05
 
 ### Added - crafting professions (Alchemy, Blacksmithing, Leatherworking, Tailoring, Engineering, Cooking, First Aid, Mining/smelting, Enchanting)

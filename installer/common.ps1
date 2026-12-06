@@ -37,7 +37,10 @@ function Update-MTStatus {
     if (Test-Path $MT_ErrLog) { $errs = @(Get-Content $MT_ErrLog -Encoding UTF8 -Tail 100 | Where-Object { $_ -match '^\s*\{.*\}\s*$' }) }
     $last = if (Test-Path $MT_LastRun) { (Get-Content $MT_LastRun -Raw -Encoding UTF8).Trim() } else { 'null' }
     if (-not $last) { $last = 'null' }
-    $js = 'window.MIDAS_STATUS = {"lastRun":' + $last + ',"errors":[' + ($errs -join ',') + ']};'
+    $stp = Join-Path (Join-Path $MT_Home 'data') 'state.json'
+    $st = if (Test-Path $stp) { (Get-Content $stp -Raw -Encoding UTF8).Trim() } else { 'null' }
+    if (-not $st) { $st = 'null' }
+    $js = 'window.MIDAS_STATUS = {"lastRun":' + $last + ',"state":' + $st + ',"errors":[' + ($errs -join ',') + ']};'
     $app = Join-Path $MT_Home 'app'
     if (Test-Path $app) { [IO.File]::WriteAllText((Join-Path $app 'status.js'), $js, (New-Object System.Text.UTF8Encoding($false))) }
   } catch { }
