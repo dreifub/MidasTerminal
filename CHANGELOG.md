@@ -3,6 +3,16 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v1.3.1 - 2026-12-06
+
+### Fixed (audit)
+- **Chart overlapped the bottom panel** on smaller or laptop-height windows (dates and volume bars drawn over the tabs). The chart now shrinks to fit, and the bottom panel gives up a little height on short screens.
+- **One spike flattened the whole chart.** The price axis now scales to where the item normally trades (5th-95th percentile of closes, plus a margin). Spike days are clipped to the edge and marked *spikes clipped to fit*.
+- **The last-price tag covered an axis label.** Labels next to the tag are now hidden.
+- **Feed timer could show "next ~800m"** if the PC clock was slightly off. It's now capped at 60 minutes.
+- **Most active** ranked items by listed value, so one overpriced listing (e.g. a 423g axe) could top it. With sales data, it now ranks by **gold actually traded in the last 24 h** (Markets card and the *Most active* screener).
+- **Outdated text:** the Time & sales note still said expired listings count as sales, the 502/429 error hints said "retry next hour" (it retries within 5 minutes), and the setup guide said the collector "catches up" after sleep (missed hours can't be recovered).
+
 ## v1.3.0 - 2026-12-06
 
 ### Proper long-term market tracking (no database, plain files)

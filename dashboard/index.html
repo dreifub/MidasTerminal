@@ -56,7 +56,7 @@ main{flex:1;display:grid;grid-template-columns:290px minmax(0,1fr) 300px;grid-te
 #tools .sep{width:1px;height:16px;background:var(--ln);margin:0 6px}
 #tools .tab.ov{display:inline-flex;align-items:center;gap:5px}#tools .tab.ov i{width:9px;height:2px;display:inline-block}
 #cmp{width:110px;padding:3px 6px}
-.chart{position:relative;flex:1;min-height:200px}.chart canvas{position:absolute;inset:0;width:100%;height:100%}
+.chart{position:relative;flex:1;min-height:110px}#center{overflow:hidden}.chart canvas{position:absolute;inset:0;width:100%;height:100%}
 #legend{position:absolute;left:10px;top:6px;font-size:11px;color:var(--mut);pointer-events:none;white-space:nowrap}#legend b{color:var(--tx);font-weight:600;margin-right:8px}
 #stats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border-top:1px solid var(--ln)}
 .st{padding:5px 10px;border-right:1px solid var(--ln)}.st:last-child{border:0}.st small{display:block;color:var(--mut);font-size:10.5px}.st b{font-weight:600}
@@ -100,6 +100,7 @@ body.drag::after{content:"Drop Midas.lua / MidasFarm.lua";position:fixed;inset:1
 .brd{display:flex;height:14px;border-radius:3px;overflow:hidden;margin:8px 10px}.brd span{display:block}
 .secbar{display:grid;grid-template-columns:90px 1fr 60px;gap:8px;align-items:center;padding:4px 10px}.secbar .trk{height:8px;background:var(--p2);position:relative;border-radius:2px}.secbar .trk i{position:absolute;top:0;bottom:0;border-radius:2px}
 .news{padding:6px 10px;border-bottom:1px solid #121821;cursor:pointer}.news:hover{background:#ffffff05}.news small{color:var(--mut);display:block}
+@media (max-height:820px){main{grid-template-rows:minmax(0,1fr) minmax(150px,31%)}}
 @media (max-width:1150px){#markets{grid-template-columns:1fr 1fr}.span4{grid-column:1/-1}}
 /* function key bar (Bloomberg style) */
 #fkeys{display:flex;align-items:center;gap:2px;min-height:30px;padding:2px 8px;background:var(--p);border-bottom:1px solid var(--ln);flex-wrap:wrap}

@@ -46,7 +46,7 @@ Then:
 ## 3. Check it's working
 
 - Open **Midas Terminal**. The pill in the top bar should say **Blizzard API · Xm ago** with a **green dot**.
-- A Windows scheduled task named **Midas Terminal Collector** checks every 5 minutes while you're signed in to Windows. It makes no network calls until a new snapshot is due (Blizzard publishes about hourly), then downloads it within minutes. You don't need WoW or the dashboard open, and it catches up after sleep or a reboot.
+- A Windows scheduled task named **Midas Terminal Collector** checks every 5 minutes while you're signed in to Windows. It makes no network calls until a new snapshot is due (Blizzard publishes about hourly), then downloads it within minutes. You don't need WoW or the dashboard open, and it starts again by itself after sleep or a reboot (hours missed while the PC was asleep or off can't be recovered - Blizzard keeps no history).
 - The top bar shows `LIVE · AH snapshot Xm ago · next ~Ym`.
 - Charts get hourly points right away. RSI needs about 15 days of history and MACD about 35, so those show "n/a" until then.
 
@@ -93,7 +93,7 @@ Expect roughly **25 MB after two months** and **50-55 MB after a year**. There's
 | `Login ... failed` with a network or TLS error | Check your internet connection. A VPN or a strict firewall can block `oauth.battle.net` or `us.api.blizzard.com`. |
 | `API returned no auctions` | Blizzard's API is sometimes briefly down. Try again later. If it keeps happening, check the `houses` number above. |
 | Test prices don't match your AH | The `houses` number is wrong for your faction or ruleset. See the table above. |
-| Top bar says **Midas scans** instead of **Blizzard API** | No key is saved, or the collector hasn't run yet. Run **API setup**, or wait for the next hour. |
+| Top bar says **Midas scans** instead of **Blizzard API** | No key is saved, or the collector hasn't run yet. Run **API setup**, or wait about 5 minutes. |
 | Dot is **yellow** | The last pull is over 2.5 hours old. Make sure the PC was on and signed in. Open Task Scheduler and check that **Midas Terminal Collector** is enabled. |
 | Windows SmartScreen blocks `Install.bat` | Click **More info**, then **Run anyway**. It's a script you downloaded, not a signed program. |
 | You reset your secret | Run **Midas Terminal - API setup** again with the new one. |

@@ -11,8 +11,8 @@ function Get-MTHint([string]$msg) {
     '\(401\)|Unauthorized' { return 'Client ID or Secret is wrong, or the client changed in the last 10 minutes. Copy both again from develop.battle.net and run "Midas Terminal - API setup".' }
     '\(403\)|Forbidden' { return 'Blizzard refused the request. Check your client still exists on develop.battle.net.' }
     '\(404\)|Not Found' { return 'API route or auction house not found. Check "houses" and "ruleset" in config.json (see docs/API-SETUP.md).' }
-    '\(429\)|Too Many' { return 'Rate limited by Blizzard. It will retry next hour.' }
-    '\(5\d\d\)|Service Unavailable|Bad Gateway' { return 'Blizzard''s API is having trouble. It will retry next hour.' }
+    '\(429\)|Too Many' { return 'Rate limited by Blizzard. It tries again in 5 minutes.' }
+    '\(5\d\d\)|Service Unavailable|Bad Gateway' { return 'Blizzard''s API is having trouble. It retries 3 times, then again every 5 minutes - nothing to do unless it lasts for hours.' }
     'remote name could not be resolved|Unable to connect|timed out|connection was closed|SSL|TLS' { return 'Network problem: check your internet, VPN or firewall (needs oauth.battle.net and us.api.blizzard.com).' }
     'No API key' { return 'Run "Midas Terminal - API setup" from the Start menu.' }
     'circular reference' { return 'Old collector version - download the latest release and run Install.bat.' }

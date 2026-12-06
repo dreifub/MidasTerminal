@@ -103,7 +103,7 @@ function renderAll() {
 function renderFeed() {
   const f = $('#feed'); let state = 'stale', txt;
   if (S.api) {
-    const snap = S.api.snapshotAt || S.api.updated, now = Date.now() / 1000, mins = Math.round((snap + 3600 - now) / 60);
+    const snap = S.api.snapshotAt || S.api.updated, now = Date.now() / 1000, mins = Math.min(60, Math.round((snap + 3600 - now) / 60));   // capped: a PC clock that's a bit off can't show nonsense
     state = now - snap < 2.5 * 3600 ? 'live' : 'stale';
     txt = `${state === 'live' ? 'LIVE' : 'DELAYED'} &middot; AH snapshot ${ago(snap)} &middot; ${mins > 0 ? 'next ~' + mins + 'm' : 'next due, checking every 5m'}`;
   }
@@ -137,7 +137,7 @@ function wlRows() {
     case 'gain': return all.sort((a, b) => b.d1 - a.d1).slice(0, 80);
     case 'lose': return all.sort((a, b) => a.d1 - b.d1).slice(0, 80);
     case 'sq': return all.filter(m => m.days >= 3).sort((a, b) => a.supply - b.supply).slice(0, 80);
-    case 'act': return all.sort((a, b) => b.qty * b.cur - a.qty * a.cur).slice(0, 80);
+    case 'act': return activeRank(all).rows.slice(0, 80);
     default: {
       const ids = wls.active === 'Midas watch' ? M.watch : wls.lists[wls.active] || [];
       return ids.map(id => metrics[id]).filter(Boolean);
@@ -243,18 +243,24 @@ function drawChartOn(cv, id, o) {
   const val = v => asPct ? (v / base0 - 1) : v;
   const bb = daily && ov.bb && !asPct ? MT.boll(allC).slice(first) : null;
   let lo = Infinity, hi = -Infinity;
-  rows.forEach(r => { lo = Math.min(lo, val(asPct ? r.c : r.l)); hi = Math.max(hi, val(asPct ? r.c : r.h)); });
+  // scale to where the price normally trades: one troll listing or spike day can't flatten the chart
+  const cs0 = rows.map(r => val(r.c)).filter(isFinite).sort((a, b) => a - b), pq = q => cs0[Math.min(cs0.length - 1, Math.max(0, Math.round(q * (cs0.length - 1))))];
+  const ext = Math.max((pq(.95) - pq(.05)) * .6, Math.abs(pq(.5)) * .06), capLo = pq(.05) - ext, capHi = pq(.95) + ext;
+  let clipped = false;
+  rows.forEach(r => { let a = val(asPct ? r.c : r.l), b = val(asPct ? r.c : r.h); if (cs0.length >= 5) { if (a < capLo) { a = capLo; clipped = true; } if (b > capHi) { b = capHi; clipped = true; } } lo = Math.min(lo, a); hi = Math.max(hi, b); });
   if (cmp) cmp.forEach(v => { if (v != null) { const p = v / cbase - 1; lo = Math.min(lo, p); hi = Math.max(hi, p); } });
   if (bb) bb.forEach(b => { if (b) { lo = Math.min(lo, b.lo); hi = Math.max(hi, b.up); } });
   if (!asPct && ov.fair && m) { lo = Math.min(lo, m.fair); hi = Math.max(hi, m.fair); }
   if (hi === lo) { hi += Math.abs(hi) * .05 || 1; lo -= Math.abs(lo) * .05 || 1; }
   const pad = (hi - lo) * .08; hi += pad; lo -= pad; if (!asPct) lo = Math.max(0, lo);
-  const Y = v => padT + (1 - (v - lo) / (hi - lo)) * plotH;
+  const Y = v => padT + (1 - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * plotH;   // off-scale values sit on the edge
+  const tagY = Y(val(rows[n - 1].c));
   for (let k = 0; k <= 5; k++) {
     const v = lo + (hi - lo) * k / 5, y = Y(v);
     g.strokeStyle = css('--grid'); g.beginPath(); g.moveTo(padL, y); g.lineTo(W - padR, y); g.stroke();
-    g.fillStyle = css('--mut'); g.fillText(asPct ? (v * 100).toFixed(1) + '%' : mtx(v), W - padR + 6, y + 4);
+    if (Math.abs(y - tagY) > 13) { g.fillStyle = css('--mut'); g.fillText(asPct ? (v * 100).toFixed(1) + '%' : mtx(v), W - padR + 6, y + 4); }   // the last-price tag covers labels near it
   }
+  if (clipped) { g.fillStyle = css('--dim'); g.fillText('\u2195 spikes clipped to fit', padL + 4, padT + plotH - 6); }
   // Bollinger band
   if (bb) {
     g.beginPath(); let st = false; bb.forEach((b, i) => { if (!b) return; st ? g.lineTo(X(i), Y(b.up)) : (g.moveTo(X(i), Y(b.up)), st = true); });
@@ -581,7 +587,7 @@ function renderBottom0() {
     const rows = (tsOnlySel ? tape.filter(t => t.id === sel) : tape).slice(0, 400);
     const agg = {}; tape.forEach(t => { const a = agg[t.id] || (agg[t.id] = { id: t.id, units: 0, value: 0 }); a.units += t.units; a.value += t.value; });
     const top = Object.values(agg).sort((a, b) => b.value - a.value).slice(0, 12), totV = tape.reduce((a, t) => a + t.value, 0);
-    el.innerHTML = `<div class="bar"><span>Est. traded (24h) <b>${money(totV)}</b></span><span>${Object.keys(agg).length.toLocaleString()} items</span><label class="mut"><input type="checkbox" id="tssel" ${tsOnlySel ? 'checked' : ''}> Only ${esc(tickOf(sel))}</label><span class="mut">Estimated from listings that disappeared between snapshots (bought, cancelled or expired)</span></div>
+    el.innerHTML = `<div class="bar"><span>Est. traded (24h) <b>${money(totV)}</b></span><span>${Object.keys(agg).length.toLocaleString()} items</span><label class="mut"><input type="checkbox" id="tssel" ${tsOnlySel ? 'checked' : ''}> Only ${esc(tickOf(sel))}</label><span class="mut">Estimated from listings that disappeared between hourly snapshots while they still had time left, or stacks that shrank (a seller cancelling looks the same; listings that ran out of time aren't counted)</span></div>
       <div style="display:grid;grid-template-columns:1.6fr 1fr;gap:12px"><table class="t"><thead><tr><th>Time</th><th>Symbol</th><th>Units</th><th>Avg price</th><th>Value</th><th>vs fair</th></tr></thead><tbody>
       ${rows.map(t => { const m = metrics[t.id], avg = t.value / t.units; return `<tr data-id="${t.id}"><td class="mut">${new Date(t.ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</td><td><span class="tk">${esc(tickOf(t.id))}</span> <span class="mut">${esc(nameOf(t.id))}</span></td><td>${t.units.toLocaleString()}</td><td>${money(avg)}</td><td>${money(t.value)}</td><td>${m ? pct(avg / m.fair - 1) : '-'}</td></tr>`; }).join('')}</tbody></table>
       <table class="t"><thead><tr><th>Most traded (24h)</th><th>Units</th><th>Value</th><th>VWAP</th></tr></thead><tbody>${top.map(a => `<tr data-id="${a.id}"><td><span class="tk">${esc(tickOf(a.id))}</span> <span class="mut">${esc(nameOf(a.id))}</span></td><td>${a.units.toLocaleString()}</td><td>${money(a.value)}</td><td>${money(a.value / a.units)}</td></tr>`).join('')}</tbody></table></div>`;
@@ -639,7 +645,7 @@ function renderMarkets() {
       return `<div class="secbar"><span>${label}</span><span class="trk"><i style="left:${c >= 0 ? 50 : 50 - w}%;width:${w}%;background:${c >= 0 ? 'var(--up)' : 'var(--dn)'}"></i></span><span style="text-align:right">${pct(c)}<small class="mut" style="display:block">${f == null ? '-' : (f > 0 ? '+' : '') + (f * 100).toFixed(1) + '%'}</small></span></div>`; }).join('')}</div>` +
     list('TOP GAINERS', [...all].sort((a, b) => b.d1 - a.d1).slice(0, 12), m => pct(m.d1)) +
     list('TOP LOSERS', [...all].sort((a, b) => a.d1 - b.d1).slice(0, 12), m => pct(m.d1)) +
-    list('MOST ACTIVE (LISTED VALUE)', [...all].sort((a, b) => b.qty * b.cur - a.qty * a.cur).slice(0, 12), m => mtx(m.qty * m.cur)) +
+    (A => list(A.label, A.rows.slice(0, 12), m => mtx(A.val(m))))(activeRank(all)) +
     list('SUPPLY SQUEEZE', all.filter(m => m.days >= 3).sort((a, b) => a.supply - b.supply).slice(0, 12), m => pct(m.supply, true)) +
     `<div class="card span4"><h4>UNUSUAL ACTIVITY</h4>${news.slice(0, 25).map(n => `<div class="news" data-id="${n[2]}" data-go="1"><span class="${n[3]}">&#9679;</span> ${n[1]}</div>`).join('') || '<div class="hint">Nothing unusual since the last close.</div>'}</div>`;
   el.querySelectorAll('canvas[data-mix]').forEach(cv => { const s2 = IX[cv.dataset.mix]; spark(cv, s2.ser.map(p => p[1]), s2.chg >= 0); });
@@ -714,6 +720,13 @@ function renderCharts() {
 
 // ---------------------------------------------------------------- estimated sales map, price flash, generic column sort
 function soldMap() { const m = {}; (S.tape || []).forEach(t => { m[t.id] = (m[t.id] || 0) + t.units; }); return m; }
+// gold actually traded in the last 24 h (estimated sales); falls back to listed value before there's sales data
+function tradedMap() { const m = {}; (S.tape || []).forEach(t => { m[t.id] = (m[t.id] || 0) + t.value; }); return m; }
+function activeRank(all) {
+  const tv = tradedMap();
+  if (Object.keys(tv).length >= 10) return { rows: [...all].filter(m => tv[m.id]).sort((a, b) => tv[b.id] - tv[a.id]), val: m => tv[m.id], label: 'MOST ACTIVE (GOLD TRADED 24H)' };
+  return { rows: [...all].sort((a, b) => b.qty * b.cur - a.qty * a.cur), val: m => m.qty * m.cur, label: 'MOST ACTIVE (LISTED VALUE)' };
+}
 function applyFlash(root) {
   if (!Object.keys(changed).length) return;
   (root || document).querySelectorAll('[data-id]').forEach(r => { const c = changed[r.dataset.id]; if (c) { r.classList.remove('flu', 'fld'); void r.offsetWidth; r.classList.add(c > 0 ? 'flu' : 'fld'); } });
