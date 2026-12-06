@@ -57,6 +57,10 @@ Each item gets these numbers, based on the last 14 days of scans:
 
 Trends need data. With only a few days of scans, the numbers are rough, and they get better the more often you scan.
 
+## Crafting
+
+**Craft today** (dashboard) and `/farm craft` (in game) rank the most profitable crafts for your professions. Mats are priced at the cheapest of the AH, a vendor, or crafting them yourself, and daily-cooldown crafts are flagged. It also has a **Disenchant finder** and **Enchant costs**. Open each profession window once so Midas learns which recipes your characters know.
+
 ## Errors and bug reports
 
 - The dashboard's **Logs** tab lists every error from the collector, launcher, installer and dashboard, each with a **How to fix** hint. A red **⚠ errors** pill in the top bar takes you there.

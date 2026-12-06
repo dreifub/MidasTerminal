@@ -3,6 +3,20 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v1.1.0 - 2026-12-05
+
+### Added - crafting professions (Alchemy, Blacksmithing, Leatherworking, Tailoring, Engineering, Cooking, First Aid, Mining/smelting, Enchanting)
+- **Craft today** tab in the dashboard, and **Craft mode** in the in-game `/farm` window (`/farm craft`, or the Mode button). Both rank what your professions can make for a profit right now:
+  - **Mats cost** uses the cheapest of the AH, a vendor (thread, vials, flux and other vendor items), or crafting the mat yourself, up to 2 steps deep (e.g. Bolt of Runecloth from Runecloth).
+  - **Daily-cooldown crafts** (Mooncloth, Arcanite and Alchemy transmutes, Refined Deeprock Salt) are marked **CD**. They're never used as a cheap source of mats, because you can only make one a day.
+  - **Profit** is after the 5% AH cut. Shows ROI, average listed, trend, and a **score** that weights profit by how fast the item sells, so a one-a-week item doesn't outrank a steady seller.
+  - **Known by:** a ✓ with the character's name for recipes your characters already know. Midas records these when you open a profession window. There's a filter for "only recipes I know", and profession chips show your skill level.
+  - Hover a row for the full material breakdown and where each price came from.
+- **Disenchant finder:** uncommon, rare and epic gear listed below its expected disenchant value (after the 5% cut on the mats), with yields, units available under value, cost, profit and ROI.
+- **Enchant costs:** the mat cost of every enchant at today's prices, for pricing your enchanting service, with which of your characters knows it.
+- Uses WoW Forever's own recipe data (client build 1.60.1, 2,336 recipes, 183 enchants, Forever's new recipes included) and the disenchant table from the Midas addon (MIT license, by Rebo; see `third_party/MIDAS_LICENSE`). `tools/build_crafting.py` regenerates it when Midas updates.
+- MidasFarm now records every profession rank (not just gathering), and saves enchant names in the background so the dashboard can show them.
+
 ## v1.0.5 - 2026-12-05
 
 ### Changed

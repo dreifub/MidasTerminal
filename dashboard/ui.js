@@ -32,7 +32,8 @@ let tf = store.get('tf', '1M'), ctype = store.get('ctype', 'candle'), ov = Objec
 let leftTab = 'watch', bottomTab = store.get('bt', 'farm'), view = store.get('view', 'trade'), rtab = store.get('rtab', 'sum'), KS = null;
 let srcOn = store.get('src', null), farmSort = store.get('farmSort', 'value');
 let stars = store.get('stars', []), alerts = store.get('alerts', []);
-let sorts = store.get('sorts', { pos: 'value', flip: 'profit', scr: 'score' });
+let sorts = Object.assign({ pos: 'value', flip: 'profit', scr: 'score', craft: 'best', de: 'profit' }, store.get('sorts', {}));
+let craftMode = store.get('craftMode', 'craft'), craftProfs = store.get('craftProfs', null), craftKnown = store.get('craftKnown', false);
 let fired = {};
 
 const nameOf = id => M.names[id] || ('Item ' + id);
@@ -441,6 +442,33 @@ function renderBottom() {
         const bg = t >= 0 ? `rgba(31,199,126,${.12 + .6 * t})` : `rgba(255,77,94,${.12 + .6 * -t})`;
         return `<div class="tile" data-id="${m.id}" style="background:${bg}"><b>${esc(tickOf(m.id))}</b><span>${esc(nameOf(m.id))}</span><span>${mtx(m.cur)} ${(m.d1 * 100).toFixed(1)}%</span></div>`; }).join('')}</div>`;
     }).join('') + '<p class="hint">Tile colour = change since the previous close (green up, red down).</p>';
+  } else if (bottomTab === 'craft') {
+    const PROFS = ['Alchemy', 'Blacksmithing', 'Leatherworking', 'Tailoring', 'Engineering', 'Cooking', 'First Aid', 'Mining', 'Enchanting'];
+    const ranks = {}; (S.crafters || []).forEach(c => Object.entries(c.prof || {}).forEach(([p, r]) => { if (!ranks[p] || ranks[p] < r) ranks[p] = r; }));
+    if (!craftProfs) { craftProfs = {}; PROFS.forEach(p => craftProfs[p] = !!ranks[p]); if (!Object.values(craftProfs).some(Boolean)) PROFS.forEach(p => craftProfs[p] = true); }
+    const modes = `<button class="tab ${craftMode === 'craft' ? 'on' : ''}" data-cm="craft">Crafting profit</button><button class="tab ${craftMode === 'de' ? 'on' : ''}" data-cm="de">Disenchant finder</button><button class="tab ${craftMode === 'ench' ? 'on' : ''}" data-cm="ench">Enchant costs</button>`;
+    const partsTip = parts => parts.map(p => `${p.n} x ${nameOf(p.id)}: ${p.unit == null ? 'no price' : mtx(p.unit) + ' (' + p.src + ')'}`).join('\n');
+    if (craftMode === 'craft') {
+      const minP = store.get('craftMin', 1);
+      let rows = MT.crafts(S, metrics, M.vendor).filter(c => craftProfs[c.prof] && c.profit >= minP * 10000 && (!craftKnown || c.known.length));
+      const k = sorts.craft; rows.sort((a, b) => k === 'avgQ' ? b.m.avgQ - a.m.avgQ : (b[k] || 0) - (a[k] || 0));
+      el.innerHTML = `<div class="bar">${modes}</div><div class="bar"><div class="chips">${PROFS.filter(p => p !== 'Enchanting').map(p => `<button class="chip ${craftProfs[p] ? 'on' : ''}" data-cp="${p}">${p}${ranks[p] ? ' ' + ranks[p] : ''}</button>`).join('')}</div>
+        <label class="mut"><input type="checkbox" id="cknown" ${craftKnown ? 'checked' : ''}> Only recipes I know</label><label class="mut">Min profit <input id="cmin" type="number" min="0" value="${minP}" style="width:60px">g</label>
+        <span class="mut">Mats priced at the cheaper of AH, vendor or crafting them yourself (cooldown crafts excluded as sources). Profit is after the 5% AH cut. Hover a row for the mats. Ranks/known recipes come from Midas when you open a profession window.</span></div>
+        <table class="t"><thead><tr><th>Product</th><th class="l">Profession</th><th>Skill</th><th>Known by</th>${th('cost', 'Mats cost', 'craft')}${th('revenue', 'Sells for (net)', 'craft')}${th('profit', 'Profit', 'craft')}${th('roi', 'ROI', 'craft')}${th('avgQ', 'Avg listed', 'craft')}<th>Trend/d</th>${th('best', 'Score', 'craft')}</tr></thead><tbody>
+        ${rows.slice(0, 200).map(c => `<tr data-id="${c.id}" title="${esc(partsTip(c.parts))}"><td><span class="tk">${esc(tickOf(c.id))}</span> <span class="mut">${esc(nameOf(c.id))}</span>${c.yieldAvg > 1 ? ` <span class="mut">x${c.yieldAvg}</span>` : ''}${c.cd ? ' <span class="warn" title="Daily cooldown craft">CD</span>' : ''}</td><td class="l mut">${c.prof}</td><td>${c.yellow}</td><td>${c.known.length ? '<span class="up">&#10003; ' + esc(c.known.join(', ')) + '</span>' : '<span class="mut">-</span>'}</td>
+          <td>${money(c.cost)}</td><td>${money(c.revenue)}</td><td class="${cls(c.profit)}">${money(c.profit)}</td><td class="${cls(c.roi)}">${(c.roi * 100).toFixed(0)}%</td><td>${Math.round(c.m.avgQ)}</td><td>${pct(c.m.slope)}</td><td>${mtx(c.best)}</td></tr>`).join('') || '<tr><td colspan="11" class="mut">No profitable crafts at these settings.</td></tr>'}</tbody></table>`;
+    } else if (craftMode === 'de') {
+      const D = MT.disenchants(S, metrics, M.vendor); const k = sorts.de; D.sort((a, b) => b[k] - a[k]);
+      el.innerHTML = `<div class="bar">${modes}</div><div class="bar"><span class="mut">Uncommon, rare and epic gear on the AH whose expected disenchant value (after the 5% cut on the mats) beats its price. Odds are the community-measured table Midas uses. Book from ${S.api ? 'the API, ' + ago(S.api.updated) : 'your last full Midas scan - check in game'}.</span></div>
+        <table class="t"><thead><tr><th>Item</th><th>Quality</th><th>iLvl</th><th>Ask</th><th>DE value</th>${th('units', 'Units under value', 'de')}${th('cost', 'Cost', 'de')}${th('profit', 'Profit', 'de')}${th('roi', 'ROI', 'de')}<th class="l">Yields</th></tr></thead><tbody>
+        ${D.slice(0, 150).map(x => `<tr data-id="${x.id}"><td><span class="tk">${esc(tickOf(x.id))}</span> <span class="mut">${esc(nameOf(x.id))}</span></td><td>${esc(x.meta.quality)}</td><td>${x.meta.ilvl}</td><td>${money(x.ask)}</td><td>${money(x.value)}</td><td>${x.units}</td><td>${money(x.cost)}</td><td class="up">${money(x.profit)}</td><td class="up">${(x.roi * 100).toFixed(0)}%</td><td class="l mut">${x.res.map(r => `${Math.round(r.chance * 100)}% ${r.lo}${r.hi > r.lo ? '-' + r.hi : ''} ${esc(nameOf(r.id))}`).join(', ')}</td></tr>`).join('') || '<tr><td colspan="10" class="mut">Nothing below disenchant value right now.</td></tr>'}</tbody></table>`;
+    } else {
+      const E = MT.enchants(S, metrics, M.vendor, M.names, M.enchNames).sort((a, b) => (a.cost ?? 1e15) - (b.cost ?? 1e15) || a.yellow - b.yellow);
+      el.innerHTML = `<div class="bar">${modes}</div><div class="bar"><span class="mut">Mat cost of every enchant at today's prices, for pricing your enchanting service. Enchant names fill in after you log in once with the latest MidasFarm.</span></div>
+        <table class="t"><thead><tr><th>Enchant</th><th>Skill</th><th>Known by</th><th>Mat cost</th><th class="l">Mats</th></tr></thead><tbody>
+        ${E.map(e => `<tr><td>${e.named ? esc(e.name) : `<a class="info" target="_blank" rel="noopener" href="https://www.wowhead.com/classic/spell=${e.spell}">${esc(e.name)} &#8599;</a>`}</td><td>${e.yellow}</td><td>${e.known.length ? '<span class="up">&#10003; ' + esc(e.known.join(', ')) + '</span>' : '<span class="mut">-</span>'}</td><td>${e.cost == null ? '<span class="mut">no price</span>' : money(e.cost)}</td><td class="l mut">${e.parts.map(p => `${p.n} ${esc(nameOf(p.id))}`).join(', ')}</td></tr>`).join('')}</tbody></table>`;
+    }
   } else if (bottomTab === 'logs') {
     const st = window.MIDAS_STATUS || {}, lr = st.lastRun, errs = allErrors();
     el.innerHTML = `<div class="bar"><b>Last collector run:</b> ${lr ? `${new Date(lr.ts * 1000).toLocaleString()} &middot; ${lr.ok ? '<span class="up">OK</span>' : '<span class="dn">FAILED</span> &middot; ' + esc(lr.msg || '')}${lr.ok ? ` &middot; ${(lr.auctions || 0).toLocaleString()} auctions, ${(lr.items || 0).toLocaleString()} items, ${lr.seconds}s` : ''} &middot; v${esc(lr.version || '?')}` : '<span class="mut">none yet (auto-tracking off, or the collector has not run)</span>'}
@@ -535,7 +563,7 @@ function findItem(q) {
 // ---------------------------------------------------------------- events
 function select(id) { id = +id; if (!metrics[id]) return; sel = id; $('#qres').style.display = 'none'; if (view !== 'trade') { view = 'trade'; store.set('view', view); renderAll(); return; } renderWL(); renderQuote(); if (['alert'].includes(bottomTab)) renderBottom(); }
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-view],[data-rt],[data-star],[data-id],[data-src],[data-fs],[data-tf],[data-ct],[data-ov],[data-lt],[data-bt],[data-sort],[data-act],[data-delalert]');
+  const t = e.target.closest('[data-cm],[data-cp],[data-view],[data-rt],[data-star],[data-id],[data-src],[data-fs],[data-tf],[data-ct],[data-ov],[data-lt],[data-bt],[data-sort],[data-act],[data-delalert]');
   if (!t) { if (!e.target.closest('#sw')) $('#qres').style.display = 'none'; return; }
   const ds = t.dataset;
   if (ds.view) { view = ds.view; store.set('view', view); renderAll(); return; }
@@ -554,6 +582,8 @@ document.addEventListener('click', e => {
   if (ds.act === 'alert') { bottomTab = 'alert'; renderBottom(); $('#ap') && $('#ap').focus(); return; }
   if (ds.act === 'addalert') { const p = toCopper($('#ap').value); if (p > 0) { alerts.push({ id: sel, op: $('#aop').value, price: p }); store.set('alerts', alerts); checkAlerts(); renderBottom(); renderQuote(); flash('Alert added'); } return; }
   if (ds.act === 'nocmp') { cmpId = null; renderQuote(); return; }
+  if (ds.cm) { craftMode = ds.cm; store.set('craftMode', craftMode); renderBottom(); return; }
+  if (ds.cp) { craftProfs[ds.cp] = !craftProfs[ds.cp]; store.set('craftProfs', craftProfs); renderBottom(); return; }
   if (ds.act === 'copylog') { const txt = mask(allErrors().map(e => `${new Date(e.ts * 1000).toLocaleString()} [${e.src}] ${e.msg}${e.hint ? ' | ' + e.hint : ''}`).join('\n')) || 'No errors'; try { navigator.clipboard.writeText(txt).then(() => flash('Log copied'), () => flash('Copy failed')); } catch (e) { flash('Copy failed'); } return; }
   if (ds.act === 'clearjs') { try { localStorage.removeItem('mt.jserr'); } catch (e) {} renderErrPill(); renderBottom(); return; }
   if (ds.id) select(ds.id);
@@ -566,9 +596,10 @@ document.addEventListener('input', e => {
     store.set('scrf', { q: $('#sq').value, min: +$('#smin').value || 0, qty: +$('#sqty').value || 0 });
     const caret = e.target.selectionStart; renderBottom(); const n = document.getElementById(id); n.focus(); if (n.type === 'text') n.setSelectionRange(caret, caret);
   }
+  if (id === 'cmin') { store.set('craftMin', +e.target.value || 0); renderBottom(); const n = document.getElementById(id); n.focus(); }
   if (id === 'fr' || id === 'fp') { store.set('flipRoi', (+$('#fr').value || 0) / 100); store.set('flipMin', +$('#fp').value || 0); renderBottom(); const n = document.getElementById(id); n.focus(); }
 });
-document.addEventListener('change', e => { if (e.target.id === 'tc') calcTicket(); });
+document.addEventListener('change', e => { if (e.target.id === 'tc') calcTicket(); if (e.target.id === 'cknown') { craftKnown = e.target.checked; store.set('craftKnown', craftKnown); renderBottom(); } });
 document.addEventListener('keydown', e => {
   const q = $('#q');
   if (e.key === '/' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); q.focus(); q.select(); return; }

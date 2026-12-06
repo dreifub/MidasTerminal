@@ -5,6 +5,8 @@ NS.WINDOW = 14        -- days of history looked at
 NS.STALE_DAYS = 3     -- an item must have been seen within this many days of the last scan
 
 local PROF_NAMES = { Herbalism = "herb", Mining = "mine", Skinning = "skin", Fishing = "fish" }
+local ALL_PROFS = { Alchemy = true, Blacksmithing = true, Leatherworking = true, Tailoring = true, Engineering = true, Enchanting = true,
+  Cooking = true, ["First Aid"] = true, Mining = true, Herbalism = true, Skinning = true, Fishing = true }
 
 local function charKey()
   return (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?")
@@ -21,21 +23,25 @@ function NS.InitDB()
   if s.accountWide == nil then s.accountWide = true end
   if s.loginMessage == nil then s.loginMessage = true end
   s.sort = s.sort or "value"
+  s.mode = s.mode or "farm"
+  s.craftScope = s.craftScope or "mine"
   s.manual = s.manual or {}          -- per-source overrides: true / false / nil (= auto)
   NS.db = db
 end
 
 -- Professions -------------------------------------------------------------------
 function NS.ScanProfessions()
-  local found = {}
+  local found, ranks = {}, {}
   for i = 1, GetNumSkillLines() do
     local name, isHeader, _, rank = GetSkillLineInfo(i)
-    if name and not isHeader and PROF_NAMES[name] then
-      found[PROF_NAMES[name]] = rank or 1
+    if name and not isHeader then
+      if PROF_NAMES[name] then found[PROF_NAMES[name]] = rank or 1 end
+      if ALL_PROFS[name] then ranks[name] = rank or 1 end
     end
   end
   local c = NS.db.chars[charKey()] or {}
   c.profs = found
+  c.ranks = ranks
   c.ts = time()
   NS.db.chars[charKey()] = c
 end

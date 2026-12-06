@@ -194,7 +194,17 @@ MT.buildModel = function buildModel(files, api) {
   });
   const profs = {};
   Object.values(farm.chars || {}).forEach(c => Object.keys((c && c.profs) || {}).forEach(p => profs[p] = true));
-  return { names, tickers: makeTickers(names), scopes, profs, watch: Object.keys(db.watch || {}).filter(k => db.watch[k]), farmAlerts: farm.alerts || {}, loadedAt: Date.now() };
+  // crafting: which recipes each character knows, and their profession ranks (Midas reads these when a profession window opens)
+  Object.values(scopes).forEach(S => { S.crafters = []; });
+  Object.entries(db.crafts || {}).forEach(([ck, c]) => {
+    const ch = (db.chars || {})[ck]; const S = ch && scopes[ch.scope]; if (!S || !c) return;
+    S.crafters.push({ name: ck.split('-')[0], items: c.items || {}, ench: c.ench || {}, prof: c.prof || {} });
+  });
+  Object.entries(farm.chars || {}).forEach(([ck, c]) => {
+    const S = Object.values(scopes).find(x => x.crafters && x.crafters.some(a => ck.startsWith(a.name)));
+    if (S && c && c.ranks) { const a = S.crafters.find(x => ck.startsWith(x.name)); Object.entries(c.ranks).forEach(([p, r]) => { if (!a.prof[p] || a.prof[p] < r) a.prof[p] = r; }); }
+  });
+  return { names, tickers: makeTickers(names), scopes, profs, vendor: db.vendor || {}, enchNames: farm.ench || {}, watch: Object.keys(db.watch || {}).filter(k => db.watch[k]), farmAlerts: farm.alerts || {}, loadedAt: Date.now() };
 };
 
 const DAY0 = new Date(2020, 0, 1).getTime();
@@ -341,6 +351,85 @@ MT.keyStats = function keyStats(id, S, m, IX) {
     vol, volAnn: vol != null ? vol * Math.sqrt(365) : null, beta, atr, rsi, mac, bb, bbPct: bb ? (cur - bb.lo) / ((bb.up - bb.lo) || 1) : null, s7, s20,
     ask: book[0] ? book[0][0] : null, askSize: book[0] ? book[0][1] : null, bookUnits: book.reduce((a, l) => a + l[1], 0), spread: book[1] ? book[1][0] / book[0][0] - 1 : null,
     vendor: meta && meta.sell ? meta.sell : null, meta, fair: m.fair, upside: m.fair / cur - 1, votes, score, rating, candles: n };
+};
+
+// ---- crafting ----------------------------------------------------------------------
+const CR = () => window.MIDAS_CRAFT || { rec: [], ench: [], vend: {}, prof: {}, teach: {}, de: {} };
+MT.CRAFT_PROFS = { 171: 'Alchemy', 164: 'Blacksmithing', 165: 'Leatherworking', 197: 'Tailoring', 202: 'Engineering', 185: 'Cooking', 129: 'First Aid', 186: 'Mining', 333: 'Enchanting', 40: 'Poisons' };
+// crafts on a daily cooldown (transmutes, Mooncloth, salt): fine to sell, but never an unlimited cheap source of mats
+MT.COOLDOWN = { 171: [12360, 7076, 7078, 7080, 7082, 12803, 12808, 3577, 6037], 197: [14342], 165: [15409] };
+MT.isCooldown = (product, skill) => (MT.COOLDOWN[skill] || []).includes(product);
+// cheapest way to get one unit: AH, vendor, or (up to 2 levels deep) crafting it
+MT.coster = function coster(metrics, vendorDb) {
+  const C = CR(), byProduct = {};
+  C.rec.forEach(r => { (byProduct[r[0]] = byProduct[r[0]] || []).push(r); });
+  const memo = {};
+  const unit = (id, depth = 0) => {
+    const key = id + ':' + depth; if (key in memo) return memo[key];
+    memo[key] = null;
+    const opts = [];
+    const m = metrics[id]; if (m && m.qty > 0) opts.push({ v: m.cur, src: 'AH' });
+    const vp = C.vend[id] || (vendorDb && vendorDb[id]); if (vp) opts.push({ v: vp, src: 'vendor' });
+    if (depth < 2 && byProduct[id]) byProduct[id].forEach(r => {
+      if (MT.isCooldown(r[0], r[3])) return;
+      const c = matsCost(r[7], depth + 1); if (c.ok) opts.push({ v: c.total / ((r[1] + r[2]) / 2), src: 'craft' });
+    });
+    const best = opts.sort((a, b) => a.v - b.v)[0] || null;
+    return (memo[key] = best);
+  };
+  const matsCost = (reagents, depth = 0) => {
+    let total = 0, ok = true; const parts = [];
+    reagents.forEach(([id, n]) => { const u = unit(id, depth); if (!u) { ok = false; parts.push({ id, n, unit: null }); } else { total += u.v * n; parts.push({ id, n, unit: u.v, src: u.src }); } });
+    return { total, ok, parts };
+  };
+  return { unit, matsCost, byProduct };
+};
+MT.crafts = function crafts(S, metrics, vendorDb, cut = 0.05) {
+  const C = CR(), K = MT.coster(metrics, vendorDb), out = [];
+  C.rec.forEach(r => {
+    const [product, y1, y2, skill, yellow, grey, spell, reag] = r;
+    if (!MT.CRAFT_PROFS[skill]) return;
+    const m = metrics[product]; if (!m) return;
+    const mc = K.matsCost(reag); if (!mc.ok) return;
+    const yieldAvg = (y1 + y2) / 2, revenue = m.cur * yieldAvg * (1 - cut), profit = revenue - mc.total;
+    const known = (S.crafters || []).filter(c => c.items[product]).map(c => c.name);
+    const liq = Math.min(1, (m.avgQ || 0) / 10);   // how readily it sells: thin markets count for less
+    out.push({ id: product, spell, skill, prof: MT.CRAFT_PROFS[skill], yellow, grey, yieldAvg, cost: mc.total, parts: mc.parts, revenue, profit, roi: mc.total ? profit / mc.total : 0, m, known,
+      cd: MT.isCooldown(product, skill), best: profit > 0 ? profit * (0.25 + 0.75 * liq) * (0.5 + 0.5 * m.conf) : profit });
+  });
+  // one row per product: keep the cheapest recipe
+  const best = {}; out.forEach(c => { if (!best[c.id] || c.cost < best[c.id].cost) best[c.id] = c; });
+  return Object.values(best);
+};
+// enchant mat costs (for pricing enchanting services); names come from the Formula items that teach them
+MT.enchants = function enchants(S, metrics, vendorDb, names, enchNames) {
+  const C = CR(), K = MT.coster(metrics, vendorDb), bySpell = {};
+  Object.entries(C.teach).forEach(([item, spell]) => { const n = names[item]; if (n && /^Formula: /.test(n)) bySpell[spell] = n.replace(/^Formula: /, ''); });
+  return C.ench.map(([spell, skill, yellow, grey, reag]) => {
+    const mc = K.matsCost(reag);
+    return { spell, name: (enchNames && enchNames[spell]) || bySpell[spell] || ('Enchant #' + spell), named: !!((enchNames && enchNames[spell]) || bySpell[spell]), yellow, cost: mc.ok ? mc.total : null, parts: mc.parts, known: (S.crafters || []).filter(c => c.ench[spell]).map(c => c.name) };
+  });
+};
+// disenchant finder: gear on the AH whose expected disenchant value beats its price
+MT.disenchants = function disenchants(S, metrics, vendorDb, cut = 0.05) {
+  const C = CR(), K = MT.coster(metrics, vendorDb), out = [];
+  Object.entries(S.book).forEach(([id, levels]) => {
+    const meta = MT.meta(id); if (!meta || !levels.length) return;
+    if (!/^(Armor|Weapon)$/.test(meta.cls) || meta.q < 2 || meta.q > 4) return;
+    const band = (C.de[meta.q] || []).find(b => meta.ilvl >= b[0] && meta.ilvl <= b[1]); if (!band) return;
+    const swap = meta.cls === 'Weapon' && meta.q === 2 && band[2].length >= 2;
+    let value = 0, ok = true; const res = [];
+    band[2].forEach((r, i) => {
+      const chance = swap && i < 2 ? band[2][1 - i][1] : r[1], avg = (r[2] + r[3]) / 2, u = K.unit(r[0]);
+      if (!u) { ok = false; return; } value += chance * avg * u.v; res.push({ id: r[0], chance, lo: r[2], hi: r[3], unit: u.v });
+    });
+    if (!ok) return;
+    const net = value * (1 - cut);
+    let units = 0, cost = 0; for (const [p, q] of levels) { if (p >= net) break; units += q; cost += p * q; }
+    if (!units) return;
+    out.push({ id: +id, ask: levels[0][0], value: net, units, cost, profit: units * net - cost, roi: (units * net - cost) / cost, res, meta });
+  });
+  return out.sort((a, b) => b.profit - a.profit);
 };
 
 // market breadth and movers for the overview page

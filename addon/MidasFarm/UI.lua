@@ -3,6 +3,9 @@ local ADDON, NS = ...
 
 local ROW_H, MAX_ROWS = 22, 60
 local frame, rowsUI, statusText, checks = nil, {}, nil, {}
+local headers, hint, scopeBtn, modeBtn = {}, nil, nil, nil
+local HDR_FARM = { "#", "Item", "Source", "Price", "1 scan", "Trend/d", "Supply", "Signal" }
+local HDR_CRAFT = { "#", "Item", "Profession", "Profit", "ROI", "Known", "Skill", "Mats cost  >  sells for (after 5% cut)" }
 
 local function money(c)
   c = math.floor((c or 0) + 0.5)
@@ -27,7 +30,7 @@ end
 -- Rows ----------------------------------------------------------------------------
 local function makeRow(parent, i)
   local r = CreateFrame("Button", nil, parent)
-  r:SetSize(640, ROW_H)
+  r:SetSize(720, ROW_H)
   r:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
   r:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
   r.icon = r:CreateTexture(nil, "ARTWORK"); r.icon:SetSize(18, 18); r.icon:SetPoint("LEFT", 2, 0)
@@ -43,9 +46,31 @@ local function makeRow(parent, i)
   r.d1     = fs(356, 44, "RIGHT")
   r.trend  = fs(404, 50, "RIGHT")
   r.supply = fs(458, 50, "RIGHT")
-  r.signal = fs(514, 124)
+  r.signal = fs(514, 200)
   r:RegisterForClicks("LeftButtonUp")
   r:SetScript("OnEnter", function(self)
+    if self.c then
+      local c = self.c
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:SetItemByID(c.id)
+      GameTooltip:AddLine(" ")
+      GameTooltip:AddLine("|cffE8B44AMidas Farm - craft|r")
+      GameTooltip:AddDoubleLine("Profit per craft", money(c.profit), 1, 1, 1)
+      GameTooltip:AddDoubleLine("Mats cost", money(c.cost), 1, 1, 1)
+      GameTooltip:AddDoubleLine("Sells for (after 5% cut)", money(c.net) .. (c.yield > 1 and ("  (x" .. c.yield .. ")") or ""), 1, 1, 1)
+      GameTooltip:AddDoubleLine("Profession / skill", c.prof .. " " .. c.yellow, 1, 1, 1, 1, 1, 1)
+      if c.known then GameTooltip:AddDoubleLine("Known by", table.concat(c.known, ", "), 1, 1, 1, 0.2, 1, 0.4) end
+      if c.cd then GameTooltip:AddLine("|cffffd100Daily cooldown craft|r") end
+      GameTooltip:AddLine(" ")
+      for _, g in ipairs(c.reagents) do
+        local u, src = NS.unitPrice and NS.unitPrice(g[1], 0)
+        local name = GetItemInfo(g[1]) or ("item:" .. g[1])
+        GameTooltip:AddDoubleLine(g[2] .. " x " .. name, u and (money(u * g[2]) .. " |cff999999" .. (src or "") .. "|r") or "?", 1, 1, 1)
+      end
+      GameTooltip:AddLine("|cff999999Shift-click: link in chat|r")
+      GameTooltip:Show()
+      return
+    end
     if not self.m then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetItemByID(self.m.id)
@@ -64,8 +89,9 @@ local function makeRow(parent, i)
   end)
   r:SetScript("OnLeave", function() GameTooltip:Hide() end)
   r:SetScript("OnClick", function(self)
-    if self.m and IsShiftKeyDown() then
-      local _, link = GetItemInfo(self.m.id)
+    local it = self.m or self.c
+    if it and IsShiftKeyDown() then
+      local _, link = GetItemInfo(it.id)
       if link then ChatEdit_InsertLink(link) end
     end
   end)
@@ -78,7 +104,7 @@ local function render(rows, err)
     local r = rowsUI[i]
     local m = rows and rows[i]
     if m then
-      r.m = m
+      r.m = m; r.c = nil
       r.icon:SetTexture(GetItemIcon(m.id))
       r.rank:SetText(i)
       r.name:SetText(m.name)
@@ -106,8 +132,51 @@ local function render(rows, err)
   end
 end
 
+local function renderCraft(rows)
+  for i = 1, MAX_ROWS do
+    local r, c = rowsUI[i], rows[i]
+    if c then
+      r.c = c; r.m = nil
+      r.icon:SetTexture(GetItemIcon(c.id))
+      r.rank:SetText(i)
+      r.name:SetText(c.name)
+      r.src:SetText(c.prof .. (c.cd and " |cffffd100CD|r" or ""))
+      r.price:SetText(money(c.profit))
+      r.d1:SetText(string.format("|cff33ff66%d%%|r", math.floor(c.roi * 100 + 0.5)))
+      r.trend:SetText(c.known and "|cff33ff66yes|r" or "|cff999999-|r")
+      r.supply:SetText(tostring(c.yellow))
+      r.signal:SetText(money(c.cost) .. "  >  " .. money(c.net))
+      r:Show()
+    else
+      r.c = nil; r.m = nil; r:Hide()
+    end
+  end
+  frame.content:SetHeight(math.max(1, math.min(#rows, MAX_ROWS) * ROW_H))
+  local ranks, list = NS.CraftRanks(), {}
+  for n, v in pairs(ranks) do if n ~= "Herbalism" and n ~= "Skinning" and n ~= "Fishing" then list[#list + 1] = n .. " " .. v end end
+  table.sort(list)
+  statusText:SetText(string.format("%d profitable crafts  -  %s", #rows,
+    #list > 0 and table.concat(list, ", ") or "open each profession window once so Midas learns your recipes"))
+end
+
+local function applyMode()
+  local craft = NS.db.settings.mode == "craft"
+  for _, cb in pairs(checks) do cb:SetShown(not craft) end
+  scopeBtn:SetShown(craft)
+  scopeBtn:SetText(NS.db.settings.craftScope == "all" and "Professions: all" or "Professions: mine")
+  modeBtn:SetText(craft and "Mode: Craft" or "Mode: Farm")
+  local h = craft and HDR_CRAFT or HDR_FARM
+  for i, f in ipairs(headers) do f:SetText(h[i]) end
+  frame.TitleText:SetText(craft and "Midas Farm - what to craft today" or "Midas Farm - what to farm today")
+  hint:SetText(craft and "Hover a row for the mats" or "Hover a row for where to farm it")
+end
+
 function NS.Refresh()
   if frame then statusText:SetText("Analyzing...") end
+  if NS.db.settings.mode == "craft" then
+    if frame then renderCraft(NS.BuildCrafts(NS.db.settings.craftScope)) end
+    return
+  end
   NS.BuildPicks(render)
 end
 
@@ -121,7 +190,7 @@ end
 
 local function build()
   frame = CreateFrame("Frame", "MidasFarmFrame", UIParent, "BasicFrameTemplateWithInset")
-  frame:SetSize(680, 470)
+  frame:SetSize(760, 470)
   frame:SetPoint("CENTER")
   frame:SetMovable(true); frame:EnableMouse(true); frame:RegisterForDrag("LeftButton")
   frame:SetScript("OnDragStart", frame.StartMoving)
@@ -146,6 +215,19 @@ local function build()
     checks[src] = cb
     x = x + 122
   end
+
+  modeBtn = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+  modeBtn:SetSize(110, 20); modeBtn:SetPoint("TOPRIGHT", -14, -28)
+  modeBtn:SetScript("OnClick", function()
+    NS.db.settings.mode = NS.db.settings.mode == "craft" and "farm" or "craft"
+    applyMode(); NS.Refresh()
+  end)
+  scopeBtn = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+  scopeBtn:SetSize(150, 20); scopeBtn:SetPoint("TOPLEFT", 14, -28)
+  scopeBtn:SetScript("OnClick", function()
+    NS.db.settings.craftScope = NS.db.settings.craftScope == "all" and "mine" or "all"
+    applyMode(); NS.Refresh()
+  end)
 
   local function button(text, w, anchorX, onClick)
     local b = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
@@ -178,28 +260,29 @@ local function build()
   button("Refresh", 80, 538, function() NS.Refresh() end)
 
   -- column headers
-  local hdr = { {"#", 24}, {"Item", 46}, {"Source", 198}, {"Price", 300}, {"1 scan", 362}, {"Trend/d", 408}, {"Supply", 466}, {"Signal", 514} }
-  for _, h in ipairs(hdr) do
+  local hx = { 24, 46, 198, 300, 362, 408, 466, 514 }
+  for i, x in ipairs(hx) do
     local f = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    f:SetPoint("TOPLEFT", 12 + h[2], -80); f:SetText(h[1])
+    f:SetPoint("TOPLEFT", 12 + x, -80)
+    headers[i] = f
   end
 
   local sf = CreateFrame("ScrollFrame", nil, frame, "UIPanelScrollFrameTemplate")
   sf:SetPoint("TOPLEFT", 12, -96)
   sf:SetPoint("BOTTOMRIGHT", -32, 30)
   local content = CreateFrame("Frame", nil, sf)
-  content:SetSize(640, 1)
+  content:SetSize(720, 1)
   sf:SetScrollChild(content)
   frame.content = content
   for i = 1, MAX_ROWS do rowsUI[i] = makeRow(content, i) end
 
   statusText = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   statusText:SetPoint("BOTTOMLEFT", 16, 10)
-  local hint = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  hint = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   hint:SetPoint("BOTTOMRIGHT", -16, 10)
-  hint:SetText("Hover a row for where to farm it")
 
   syncChecks()
+  applyMode()
 end
 
 function NS.Toggle()
@@ -228,6 +311,7 @@ ev:SetScript("OnEvent", function(_, event)
     NS.InitDB()
     NS.ScanProfessions()
     C_Timer.After(3, NS.CacheNames)
+    C_Timer.After(5, function() if NS.CacheEnchNames then NS.CacheEnchNames() end end)
     local API = _G.MidasAPI
     if API and API.RegisterCallback then
       API.RegisterCallback("SCAN_COMPLETE", function()
@@ -311,6 +395,8 @@ SlashCmdList.MIDASFARM = function(raw)
   raw = raw or ""
   local msg = raw:lower()
   if msg:match("^alert") then alertCmd(raw)
+  elseif msg == "craft" then
+    NS.db.settings.mode = "craft"; if not frame then build() end; applyMode(); frame:Show(); NS.Refresh()
   elseif msg == "report" then report()
   elseif msg == "login" then
     NS.db.settings.loginMessage = not NS.db.settings.loginMessage
