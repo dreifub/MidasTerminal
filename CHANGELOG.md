@@ -3,6 +3,13 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v1.7.1 - 2026-12-10
+
+### Fixed
+- **News ticker** at the bottom now scrolls on every PC. It is moved by the terminal itself instead of a browser animation, keeps its place when headlines update, and pauses while the mouse is over it.
+- **Headlines make sense.** A move is measured against the item's typical price over the past week, not yesterday's single lowest listing, so one 1c listing no longer makes a "+26,643%" headline. Moves past 8x either way are treated as mispricings and skipped, cheap items under 5 silver are left out, and bigger markets rank higher.
+- **Closing the window (X) now sends Midas Terminal to the system tray** instead of reopening it. It keeps tracking in the background. Click the Midas tray icon to open it again; right-click > Exit quits.
+
 ## v1.7.0 - 2026-12-09
 
 ### New - the terminal now works like a Bloomberg terminal

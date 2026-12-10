@@ -943,16 +943,22 @@ function newsItems() {
   MT.SECTORS.forEach(([k, label]) => {
     const x = IX[k]; if (!x || k === 'MIDAS' || Math.abs(x.chg) < .015) return;
     const mem = secIds(k).map(id => metrics[id]).filter(m => m && m.days >= 2), up = mem.filter(m => m.d1 > .005).length;
-    const lead = [...mem].sort((a, b) => x.chg >= 0 ? b.d1 - a.d1 : a.d1 - b.d1)[0];
+    const lead = [...mem].filter(m => m.d1 < 3 && m.d1 > -.9).sort((a, b) => x.chg >= 0 ? b.d1 - a.d1 : a.d1 - b.d1)[0];
     out.push({ s: 1 + Math.abs(x.chg) * 10, h: `<b>${label.toUpperCase()} ${x.chg >= 0 ? 'RISE' : 'FALL'} ${Math.abs(x.chg * 100).toFixed(1)}%</b>: ${up} of ${mem.length} up${lead ? `, led by ${esc(tickOf(lead.id))} ${esc(nameOf(lead.id))} ${lead.d1 > 0 ? '+' : ''}${(lead.d1 * 100).toFixed(0)}%` : ''}`, id: lead ? lead.id : null, c: x.chg >= 0 ? 'up' : 'dn', sec: k });
   });
+  // a move only counts against the item's typical price over the past week (median close), so one 1c
+  // listing yesterday doesn't make a "+26000%" headline; moves past 8x either way are treated as mispricings
+  const base = id => { const v = (S.items[id].candles || []).filter(c => c.d < S.last && c.d >= S.last - 7 && c.c > 0).map(c => c.c).sort((a, b) => a - b); return v.length >= 3 ? v[v.length >> 1] : null; };
   all.forEach(m => {
-    const sec = MT.sector(m.id) || 'OTHER', add = (s, h, c) => out.push({ s, h, id: m.id, c, sec });
-    if (m.d1 > .25 && m.qty >= 10) add(m.d1, `${T(m)} jumps ${(m.d1 * 100).toFixed(0)}% to ${mtx(m.cur)}${m.supply < -.15 ? ` as listings fall ${(-m.supply * 100).toFixed(0)}%` : ''}`, 'up');
-    else if (m.d1 < -.25 && m.qty >= 10) add(-m.d1, `${T(m)} drops ${(-m.d1 * 100).toFixed(0)}% to ${mtx(m.cur)}${m.supply > .3 ? ` on ${(m.supply * 100).toFixed(0)}% more supply` : ''}`, 'dn');
+    // bigger markets rank higher: a 3s seashell doubling matters less than Arcane Crystal moving 20%
+    const w = MT.clamp(Math.log10(m.cur * m.qty / 10000 + 1) / 3, .15, 1), sec = MT.sector(m.id) || 'OTHER', add = (s, h, c) => out.push({ s: s * w, h, id: m.id, c, sec });
+    const b = base(m.id); if (!b || m.cur < 500) return;
+    const mv = m.cur / b - 1; if (mv > 7 || mv < -.875) return;
+    if (mv > .25 && m.d1 > .1 && m.qty >= 10) add(Math.min(mv, 2), `${T(m)} up ${(mv * 100).toFixed(0)}% vs its week to ${mtx(m.cur)}${m.supply < -.15 ? ` as listings fall ${(-m.supply * 100).toFixed(0)}%` : ''}`, 'up');
+    else if (mv < -.25 && m.d1 < -.1 && m.qty >= 10) add(Math.min(-mv, 2), `${T(m)} down ${(-mv * 100).toFixed(0)}% vs its week to ${mtx(m.cur)}${m.supply > .3 ? ` on ${(m.supply * 100).toFixed(0)}% more supply` : ''}`, 'dn');
     else if (m.supply < -.4 && m.days >= 3 && m.qty >= 10) add(-m.supply * .8, `${T(m)} supply squeeze: listings down ${(-m.supply * 100).toFixed(0)}% vs average`, 'info');
-    if (m.cur >= m.hi && m.days >= 4 && m.qty >= 10 && m.d1 > .03) add(.3 + m.d1, `${T(m)} hits a new tracked high at ${mtx(m.cur)}`, 'up');
-    else if (m.cur <= m.lo && m.days >= 4 && m.qty >= 10 && m.d1 < -.03) add(.3 - m.d1, `${T(m)} falls to a tracked low at ${mtx(m.cur)}`, 'dn');
+    if (m.cur >= m.hi && m.days >= 4 && m.qty >= 10 && m.d1 > .03) add(.3 + Math.min(mv, 1), `${T(m)} hits a new tracked high at ${mtx(m.cur)}`, 'up');
+    else if (m.cur <= m.lo && m.days >= 4 && m.qty >= 10 && m.d1 < -.03) add(.3 + Math.min(-mv, 1), `${T(m)} falls to a tracked low at ${mtx(m.cur)}`, 'dn');
     const s24 = sm[m.id] || 0;
     if (s24 >= 20) { const pd = rcOf(m.id).perDay; if (pd && s24 > 2.5 * pd) add(.4 + Math.min(1, s24 / pd / 10), `${T(m)} trades ${(s24 / pd).toFixed(1)}x its usual volume: ~${s24.toLocaleString()} sold in 24h`, 'info'); }
   });
@@ -965,8 +971,20 @@ function renderNewsbar() {
   const el = $('#newsbar'); if (!el || !S) return;
   const N = newsItems().slice(0, 18), html = N.map(n => `<span${n.id ? ` data-id="${n.id}" data-go="1"` : ''}><span class="${n.c}">&#9679;</span> ${n.h}</span>`).join('<i>&#9670;</i>');
   if (html === nbLast) return; nbLast = html;
-  el.innerHTML = `<b class="nbl">TOP NEWS</b><div class="nbt"><div class="nbm" style="animation-duration:${Math.max(40, N.length * 9)}s">${html}<i>&#9670;</i>${html}</div></div>`;
+  el.innerHTML = `<b class="nbl">TOP NEWS</b><div class="nbt"><div class="nbm" style="transform:translateX(${nbX}px)">${html}<i>&#9670;</i>${html}</div></div>`;
 }
+// the ticker is moved by script, not a CSS animation: it keeps its place when headlines update and still runs
+// when Windows animations are turned off. ~60 px per second; pauses while the mouse is over it.
+let nbX = 0, nbT = 0, nbHover = false;
+setInterval(() => {
+  const now = performance.now(), dt = nbT ? Math.min(250, now - nbT) : 0; nbT = now;
+  const m = document.querySelector('#newsbar .nbm'); if (!m || nbHover || document.hidden) return;
+  const half = m.scrollWidth / 2; if (!half) return;
+  nbX -= dt * 0.06; if (-nbX >= half) nbX += half; if (nbX > 0) nbX = 0;
+  m.style.transform = `translateX(${nbX.toFixed(1)}px)`;
+}, 30);
+$('#newsbar').addEventListener('mouseenter', () => { nbHover = true; });
+$('#newsbar').addEventListener('mouseleave', () => { nbHover = false; });
 
 function card(title, body, extra) { return `<div class="card ${extra || ''}"><h4>${title}</h4>${body}</div>`; }
 function chips(key, opts, def) { const cur = pageFilter[key] ?? def; return `<div class="bar presets">${opts.map(([v, l]) => `<button class="chip ${cur === v ? 'on' : ''}" data-pf="${v}">${l}</button>`).join('')}</div>`; }

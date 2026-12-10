@@ -1,7 +1,7 @@
 ﻿# Midas Terminal launcher
 # Copies your newest Midas scan (and MidasFarm data) into data.js, opens the dashboard as an app
 # window, and stays in the system tray: closing the window sends the terminal to the taskbar
-# (it reopens minimized) instead of quitting. Tray icon > Exit quits. Keeps data.js fresh meanwhile.
+# (it keeps running in the system tray) instead of quitting. Tray icon > Exit quits. Keeps data.js fresh meanwhile.
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $app  = Join-Path $here 'app'
@@ -118,7 +118,7 @@ public static class MTWin {
   function Show-Terminal {
     $h = [MTWin]::Find($TITLE)
     if ($h -ne [IntPtr]::Zero) { [void][MTWin]::ShowWindow($h, 9); [void][MTWin]::SetForegroundWindow($h) }   # 9 = restore
-    elseif ((Get-Date) -gt $script:pending) { $script:minimizeNext = $false; $script:pending = (Get-Date).AddSeconds(25); Open-Window }
+    elseif ((Get-Date) -gt $script:pending -or $script:pending -eq [datetime]::MaxValue) { $script:minimizeNext = $false; $script:pending = (Get-Date).AddSeconds(25); Open-Window }
   }
 
   $tray = New-Object System.Windows.Forms.NotifyIcon
@@ -140,6 +140,7 @@ public static class MTWin {
   $tray.ContextMenuStrip = $menu
   $tray.add_MouseDoubleClick({ Show-Terminal })
   $tray.add_BalloonTipClicked({ Show-Terminal })
+  $tray.add_MouseClick({ param($sender, $e) if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) { Show-Terminal } })   # left-click the tray icon opens it
   $tray.Visible = $true
 
   $script:pending = (Get-Date).AddSeconds(25); Open-Window
@@ -187,9 +188,9 @@ public static class MTWin {
         if ($script:minimizeNext) { [void][MTWin]::ShowWindow($h, 6); $script:minimizeNext = $false }   # 6 = minimize
         $script:pending = [datetime]::MinValue; $script:hadWindow = $true
       } elseif ($script:hadWindow -and (Get-Date) -gt $script:pending) {
-        # the window was closed with X: bring it back minimized in the taskbar instead of quitting
-        $script:hadWindow = $false; $script:minimizeNext = $true; $script:pending = (Get-Date).AddSeconds(25); Open-Window
-        if (-not $script:tipShown) { $script:tipShown = $true; $tray.ShowBalloonTip(6000, 'Midas Terminal is still running', 'It is in your taskbar. To quit, right-click the Midas icon in the system tray and choose Exit.', 'Info') }
+        # the window was closed with X: keep running in the system tray only (click the tray icon to open it again)
+        $script:hadWindow = $false; $script:pending = [datetime]::MaxValue
+        if (-not $script:tipShown) { $script:tipShown = $true; $tray.ShowBalloonTip(6000, 'Midas Terminal is still running', 'It is in the system tray and keeps tracking. Click the Midas icon to open it. To quit, right-click it and choose Exit.', 'Info') }
       } elseif ((Get-Date) -gt $script:pending) { $script:pending = [datetime]::MaxValue }   # browser never showed a window: stop trying
       $script:tick++
       if ($script:tick % 15 -eq 0) { Watch-Scans }
