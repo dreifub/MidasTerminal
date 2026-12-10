@@ -128,7 +128,8 @@ local function render(rows, err)
     local API = _G.MidasAPI
     local t = API and API.GetLastScanTime and API.GetLastScanTime()
     local age = t and math.floor((time() - t) / 3600) or nil
-    statusText:SetText(string.format("%d items  -  last Midas scan: %s", #(rows or {}),
+    local n = #(rows or {})
+    statusText:SetText(string.format("%s  -  last Midas scan: %s", n > MAX_ROWS and string.format("Showing %d of %d items", MAX_ROWS, n) or (n .. " items"),
       age and (age < 1 and "under 1h ago" or (age .. "h ago")) or "never - scan at the AH"))
   end
 end
@@ -156,7 +157,7 @@ local function renderCraft(rows)
   local ranks, list = NS.CraftRanks(), {}
   for n, v in pairs(ranks) do if n ~= "Herbalism" and n ~= "Skinning" and n ~= "Fishing" then list[#list + 1] = n .. " " .. v end end
   table.sort(list)
-  statusText:SetText(string.format("%d profitable crafts  -  %s", #rows,
+  statusText:SetText(string.format("%s  -  %s", #rows > MAX_ROWS and string.format("Showing %d of %d profitable crafts", MAX_ROWS, #rows) or (#rows .. " profitable crafts"),
     #list > 0 and table.concat(list, ", ") or "open each profession window once so Midas learns your recipes"))
 end
 
