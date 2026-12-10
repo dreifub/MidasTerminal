@@ -1003,7 +1003,7 @@ function sparkAll(root) { sparks([...[...root.querySelectorAll('canvas[data-bix]
 function renderPage() {
   const el = $('#page'); if (!S) return;
   const R = { brief: pBrief, top: pTop, wei: pWei, most: pMost, mov: pMov, farm: pFarm, eco: pEco, mon: pMon, hp: pHp, sect: pSect, upd: pUpd, fns: pFns }[page.k] || pBrief;
-  el.classList.toggle('fit', page.k === 'brief'); el.innerHTML = R(); applySorts(el); sparkAll(el); restoreKf(el);
+  el.classList.toggle('fit', page.k === 'brief' || page.k === 'top'); el.innerHTML = R(); applySorts(el); sparkAll(el); restoreKf(el);
 }
 function pBrief() {
   const sm = soldMap(), B = MT.breadth(metrics), now = new Date(), dow = now.getDay(), tape = S.tape || [];
