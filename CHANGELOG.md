@@ -3,6 +3,12 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v1.7.2 - 2026-12-10
+
+### Changed
+- **Panels scroll inside themselves.** The daily brief now fills the window, and Top stories, What to farm and Make gold today each scroll on their own, with much more in them: up to 80 headlines, 8 picks per sector, 40 crafts, 40 flips and 25 disenchants. Column headers stay at the top while you scroll.
+- The same goes for every panel that holds a lot: Markets (gainers, losers, most active and supply squeeze now list 60 each, unusual activity up to 120), Top news (up to 300 headlines), Farm, Calendar and the rest. No panel is taller than the window.
+
 ## v1.7.1 - 2026-12-10
 
 ### Fixed

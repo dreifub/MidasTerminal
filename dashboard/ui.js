@@ -707,7 +707,7 @@ function renderBottom0() {
 function renderMarkets() {
   const el = $('#markets'), B = MT.breadth(metrics);
   const all = Object.values(metrics).filter(MT.inU);
-  const list = (title, rows, f) => `<div class="card"><h4>${title}</h4><table class="t"><tbody>${rows.map(m => `<tr data-id="${m.id}" data-go="1"><td><span class="tk">${esc(tickOf(m.id))}</span> <span class="mut">${esc(nameOf(m.id)).slice(0, 22)}</span></td><td>${mtx(m.cur)}</td><td>${f(m)}</td></tr>`).join('')}</tbody></table></div>`;
+  const list = (title, rows, f) => `<div class="card"><h4>${title}</h4><div class="cb"><table class="t"><tbody>${rows.map(m => `<tr data-id="${m.id}" data-go="1"><td><span class="tk">${esc(tickOf(m.id))}</span> <span class="mut">${esc(nameOf(m.id)).slice(0, 22)}</span></td><td>${mtx(m.cur)}</td><td>${f(m)}</td></tr>`).join('')}</tbody></table></div></div>`;
   const tot = B.adv + B.dec + B.unch || 1;
   const p5 = ser => ser.length > 5 ? ser[ser.length - 1][1] / ser[ser.length - 6][1] - 1 : null;
   const secs = MT.SECTORS.filter(([k]) => IX[k] && k !== 'MIDAS');
@@ -721,11 +721,11 @@ function renderMarkets() {
       <span>Feed</span><b>${S.api ? 'Blizzard API, ' + ago(S.api.updated) + ' (' + (S.api.auctions || 0).toLocaleString() + ' auctions)' : 'Midas scans, last ' + fmtDay(S.last)}</b></div></div>
     <div class="card span2"><h4>SECTOR PERFORMANCE &middot; 1 DAY / 5 DAYS</h4>${secs.map(([k, label]) => { const c = IX[k].chg, w = Math.abs(c) / maxAbs * 50, f = p5(IX[k].ser);
       return `<div class="secbar"><span>${label}</span><span class="trk"><i style="left:${c >= 0 ? 50 : 50 - w}%;width:${w}%;background:${c >= 0 ? 'var(--up)' : 'var(--dn)'}"></i></span><span style="text-align:right">${pct(c)}<small class="mut" style="display:block">${f == null ? '-' : (f > 0 ? '+' : '') + (f * 100).toFixed(1) + '%'}</small></span></div>`; }).join('')}</div>` +
-    list('TOP GAINERS', [...all].sort((a, b) => b.d1 - a.d1).slice(0, 12), m => pct(m.d1)) +
-    list('TOP LOSERS', [...all].sort((a, b) => a.d1 - b.d1).slice(0, 12), m => pct(m.d1)) +
-    (A => list(A.label, A.rows.slice(0, 12), m => mtx(A.val(m))))(activeRank(all)) +
-    list('SUPPLY SQUEEZE', all.filter(m => m.days >= 3).sort((a, b) => a.supply - b.supply).slice(0, 12), m => pct(m.supply, true)) +
-    `<div class="card span4"><h4>UNUSUAL ACTIVITY</h4>${news.slice(0, 25).map(newsRow).join('') || '<div class="hint">Nothing unusual since the last close.</div>'}</div>`;
+    list('TOP GAINERS', [...all].sort((a, b) => b.d1 - a.d1).slice(0, 60), m => pct(m.d1)) +
+    list('TOP LOSERS', [...all].sort((a, b) => a.d1 - b.d1).slice(0, 60), m => pct(m.d1)) +
+    (A => list(A.label, A.rows.slice(0, 60), m => mtx(A.val(m))))(activeRank(all)) +
+    list('SUPPLY SQUEEZE', all.filter(m => m.days >= 3).sort((a, b) => a.supply - b.supply).slice(0, 60), m => pct(m.supply, true)) +
+    `<div class="card span4"><h4>UNUSUAL ACTIVITY</h4><div class="cb">${news.slice(0, 120).map(newsRow).join('') || '<div class="hint">Nothing unusual since the last close.</div>'}</div></div>`;
   el.querySelectorAll('canvas[data-mix]').forEach(cv => { const s2 = IX[cv.dataset.mix]; spark(cv, s2.ser.map(p => p[1]), s2.chg >= 0); });
 }
 
@@ -986,7 +986,7 @@ setInterval(() => {
 $('#newsbar').addEventListener('mouseenter', () => { nbHover = true; });
 $('#newsbar').addEventListener('mouseleave', () => { nbHover = false; });
 
-function card(title, body, extra) { return `<div class="card ${extra || ''}"><h4>${title}</h4>${body}</div>`; }
+function card(title, body, extra) { return `<div class="card ${extra || ''}"><h4>${title}</h4><div class="cb">${body}</div></div>`; }   // .cb scrolls inside the panel
 function chips(key, opts, def) { const cur = pageFilter[key] ?? def; return `<div class="bar presets">${opts.map(([v, l]) => `<button class="chip ${cur === v ? 'on' : ''}" data-pf="${v}">${l}</button>`).join('')}</div>`; }
 function farmPicks(k, n, sm) {
   return secIds(k).map(id => metrics[id]).filter(m => m && m.days >= 2 && m.cur >= 100).map(m => {
@@ -1000,7 +1000,7 @@ function sparkAll(root) { root.querySelectorAll('canvas[data-bix]').forEach(cv =
 function renderPage() {
   const el = $('#page'); if (!S) return;
   const R = { brief: pBrief, top: pTop, wei: pWei, most: pMost, mov: pMov, farm: pFarm, eco: pEco, mon: pMon, hp: pHp, sect: pSect, upd: pUpd, fns: pFns }[page.k] || pBrief;
-  el.innerHTML = R(); applySorts(el); sparkAll(el); restoreKf(el);
+  el.classList.toggle('fit', page.k === 'brief'); el.innerHTML = R(); applySorts(el); sparkAll(el); restoreKf(el);
 }
 function pBrief() {
   const sm = soldMap(), B = MT.breadth(metrics), now = new Date(), dow = now.getDay(), tape = S.tape || [];
@@ -1015,7 +1015,7 @@ function pBrief() {
     <span class="mut">${tape.length ? `Traded 24h <b class="gold">${mtx(traded)}</b> &middot; ${units.toLocaleString()} units` : 'Sales estimates need hourly auto-tracking'} &middot; Listed ${mtx(B.cap)}</span></div></div>`;
   // what to farm, by sector
   const secs = ['HERB', 'ORE', 'LEATH', 'CLOTH', 'ELEM', 'FISH', 'DROPS'].filter(k => IX[k]);
-  const picksBy = {}; secs.forEach(k => { picksBy[k] = farmPicks(k, 3, sm); });
+  const picksBy = {}; secs.forEach(k => { picksBy[k] = farmPicks(k, 8, sm); });
   const best = secs.map(k => picksBy[k][0] && Object.assign({ k }, picksBy[k][0])).filter(Boolean).sort((a, b) => b.v - a.v)[0];
   const DOWN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const farm = `${best ? `<div class="bpick">TOP PICK TODAY: ${tkn(best.m.id)} <span class="mut">(${esc(secLabel(best.k))})</span> ${money(best.m.cur)} ${pct(best.m.d1)} &middot; ${esc(MT.signal(best.m)[0])}</div>` : ''}
@@ -1025,9 +1025,9 @@ function pBrief() {
       ${picksBy[k].map(p => { const [sg, sc] = MT.signal(p.m); return `<tr data-id="${p.m.id}"><td>${tkn(p.m.id)}</td><td>${mtx(p.m.cur)}</td><td>${pct(p.m.d1)}</td><td>${pctS(chgN(p.m.id, 7))}</td><td>${pdTxt(p.pd)}</td><td class="${sc}">${sg}</td></tr>`; }).join('') || '<tr><td colspan="6" class="mut">Not enough data yet</td></tr>'}</tbody>`;
   }).join('')}</table>`;
   // make gold today
-  const crafts = MT.crafts(S, metrics, M.vendor).filter(c => c.profit > 0 && c.m.avgQ >= 3 && !c.cd).sort((a, b) => (b.known.length ? 1 : 0) - (a.known.length ? 1 : 0) || b.best - a.best).slice(0, 6);
-  const flips = MT.flips(S, metrics, { minRoi: .15 }).filter(f => metrics[f.id].avgQ >= 3 && f.profit >= 5000).slice(0, 5);
-  const des = MT.disenchants(S, metrics, M.vendor).filter(d => d.profit >= 5000).slice(0, 4);
+  const crafts = MT.crafts(S, metrics, M.vendor).filter(c => c.profit > 0 && c.m.avgQ >= 3 && !c.cd).sort((a, b) => (b.known.length ? 1 : 0) - (a.known.length ? 1 : 0) || b.best - a.best).slice(0, 40);
+  const flips = MT.flips(S, metrics, { minRoi: .15 }).filter(f => metrics[f.id].avgQ >= 3 && f.profit >= 5000).slice(0, 40);
+  const des = MT.disenchants(S, metrics, M.vendor).filter(d => d.profit >= 5000).slice(0, 25);
   const P = MT.positions(S, metrics), pv = P.reduce((a, p) => a + p.value, 0), pd = P.reduce((a, p) => a + p.day, 0);
   const under = undercutAuctions(), hits = profitHits().filter(x => x.hits.length).length + alerts.filter(a => { const mm = metrics[a.id]; return mm && (a.op === 'below' ? mm.cur <= a.price : mm.cur >= a.price); }).length;
   const gold = `<table class="t"><thead><tr><th>Crafts</th><th>Profit</th><th>ROI</th></tr></thead><tbody>${crafts.map(c => `<tr data-id="${c.id}"><td>${tkn(c.id)}${c.known.length ? ' <span class="up" title="Known by ' + esc(c.known.join(', ')) + '">&#10003;</span>' : ''}</td><td class="up">${mtx(c.profit)}</td><td>${(c.roi * 100).toFixed(0)}%</td></tr>`).join('') || '<tr><td colspan="3" class="mut">No profitable crafts right now</td></tr>'}</tbody></table>
@@ -1041,7 +1041,7 @@ function pBrief() {
   // calendar
   const cal = ecoDays(7).slice(0, 7).map(d => `<div class="calr${d.today ? ' on' : ''}"><b>${d.label}</b><span>${d.items.join(' &middot; ') || '<span class="mut">-</span>'}</span></div>`).join('');
   h += `<div class="bgrid">
-    ${card('TOP STORIES <span class="mut">&middot; TOP &lt;GO&gt; for all</span>', newsItems().slice(0, 16).map(newsRow).join('') || '<div class="hint">Quiet market: nothing unusual since the last close.</div>')}
+    ${card('TOP STORIES <span class="mut">&middot; TOP &lt;GO&gt; for all</span>', newsItems().slice(0, 80).map(newsRow).join('') || '<div class="hint">Quiet market: nothing unusual since the last close.</div>')}
     ${card('WHAT TO FARM TODAY <span class="mut">&middot; FARM &lt;GO&gt;</span>', farm)}
     ${card('MAKE GOLD TODAY <span class="mut">&middot; CRFT FLIP DE</span>', gold)}
     ${card('THIS WEEK <span class="mut">&middot; ECO &lt;GO&gt;</span>', cal, 'span3')}
@@ -1054,7 +1054,7 @@ function pTop() {
   if (id) { const sec = MT.sector(id); N = N.filter(n => n.id === id || (sec && n.sec === sec && !n.id)); }
   else if (f !== 'ALL') N = N.filter(n => n.sec === f);
   const head = id ? `<div class="bar"><b>${tkn(id)}</b><span class="mut">News for this item and its sector.</span><button class="btn2" data-pf="ALL" data-fn="TOP">All news</button></div>` : chips('top', [['ALL', 'All'], ...MT.SECTORS.map(([k, l]) => [k, l])], 'ALL');
-  return head + `<div class="card">${N.slice(0, 200).map(newsRow).join('') || '<div class="hint">No headlines here since the last close.</div>'}</div><p class="hint">Headlines are generated from the market data each time it updates: big moves, new highs and lows, supply squeezes, unusual volume and sector moves.</p>`;
+  return head + `<div class="card"><div class="cb">${N.slice(0, 300).map(newsRow).join('') || '<div class="hint">No headlines here since the last close.</div>'}</div></div><p class="hint">Headlines are generated from the market data each time it updates: big moves, new highs and lows, supply squeezes, unusual volume and sector moves.</p>`;
 }
 function pWei() {
   const DOWN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
