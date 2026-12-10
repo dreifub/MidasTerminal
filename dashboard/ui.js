@@ -858,10 +858,11 @@ function lineRoot() { return view === 'page' ? $('#page') : view === 'markets' ?
 function numberLines() {
   document.querySelectorAll('[data-ln]').forEach(e => e.removeAttribute('data-ln'));
   LINES = []; const root = lineRoot(); if (!root) return;
-  root.querySelectorAll('tbody tr[data-id], tbody tr[data-sec], tbody tr[data-fnl], .news[data-id], .tile[data-id]').forEach(e => {
-    if (!e.offsetParent || LINES.length >= 999) return;
-    LINES.push(e); (e.tagName === 'TR' ? e.cells[0] : e).setAttribute('data-ln', LINES.length);
-  });
+  // read every row's visibility first, then write the numbers: mixing the two forced a full re-layout per row
+  // (a 1,500-row screener took seconds to open)
+  const all = root.querySelectorAll('tbody tr[data-id], tbody tr[data-sec], tbody tr[data-fnl], .news[data-id], .tile[data-id]');
+  for (let i = 0; i < all.length && LINES.length < 999; i++) if (all[i].offsetParent) LINES.push(all[i]);
+  LINES.forEach((e, i) => (e.tagName === 'TR' ? e.cells[0] : e).setAttribute('data-ln', i + 1));
 }
 function openLine(n) {
   const e = LINES[n - 1]; if (!e || !document.contains(e)) { flash('No line ' + n + ' on this screen'); return; }
