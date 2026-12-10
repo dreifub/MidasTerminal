@@ -125,8 +125,10 @@ function renderFeed() {
 setInterval(() => { const d = new Date(); $('#clock').textContent = d.toLocaleDateString([], { month: 'short', day: '2-digit' }) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }); }, 1000);
 
 // ---------------------------------------------------------------- sparkline
-function spark(cv, vals, up) {
-  if (!cv) return; const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+// many sparklines at once: measure them all first, then draw (measuring between draws re-lays out the page each time)
+function sparks(list) { const sz = list.map(([cv]) => [cv.clientWidth, cv.clientHeight]); list.forEach(([cv, v, up], i) => spark(cv, v, up, sz[i][0], sz[i][1])); }
+function spark(cv, vals, up, w, h) {
+  if (!cv) return; const dpr = window.devicePixelRatio || 1, W = w != null ? w : cv.clientWidth, H = h != null ? h : cv.clientHeight;
   cv.width = W * dpr; cv.height = H * dpr; const g = cv.getContext('2d'); g.scale(dpr, dpr);
   if (!vals || vals.length < 2) return;
   const lo = Math.min(...vals), hi = Math.max(...vals), r = hi - lo || 1;
@@ -138,7 +140,7 @@ function spark(cv, vals, up) {
 function renderIdx() {
   const el = $('#idx');
   el.innerHTML = MT.SECTORS.filter(([k]) => IX[k]).map(([k, label]) => `<div class="ix" title="${esc(label)} index: ${IX[k].n} items, chain-linked daily, base 100"><small>${k}</small><b>${IX[k].v.toFixed(2)}</b>${box(IX[k].chg)}<canvas data-ix="${k}"></canvas></div>`).join('');
-  el.querySelectorAll('canvas[data-ix]').forEach(cv => { const s = IX[cv.dataset.ix]; spark(cv, s.ser.map(p => p[1]), s.chg >= 0); });
+  sparks([...el.querySelectorAll('canvas[data-ix]')].map(cv => { const s = IX[cv.dataset.ix]; return [cv, s.ser.map(p => p[1]), s.chg >= 0]; }));
 }
 
 // ---------------------------------------------------------------- watchlist
@@ -169,7 +171,7 @@ function renderWL() {
       <canvas data-sp="${m.id}"></canvas>
       <span class="px">${mtx(m.cur)}<small>${leftTab === 'sq' ? pct(m.supply, true) : pct(m.d1)}</small></span></div>`).join('')
     : `<div class="hint">${leftTab === 'watch' ? 'Click &#9734; on any item to add it to this watchlist. Make more lists with +, or type <code>WL name</code>.' : 'Nothing passes the universe filter (UNIV) yet.'}</div>`);
-  $('#wl').querySelectorAll('canvas[data-sp]').forEach(cv => { const m = metrics[cv.dataset.sp]; spark(cv, m.spark, m.spark[m.spark.length - 1] >= m.spark[0]); });
+  sparks([...$('#wl').querySelectorAll('canvas[data-sp]')].map(cv => { const m = metrics[cv.dataset.sp]; return [cv, m.spark, m.spark[m.spark.length - 1] >= m.spark[0]]; }));
   applyFlash($('#wl'));
 }
 
@@ -726,7 +728,7 @@ function renderMarkets() {
     (A => list(A.label, A.rows.slice(0, 60), m => mtx(A.val(m))))(activeRank(all)) +
     list('SUPPLY SQUEEZE', all.filter(m => m.days >= 3).sort((a, b) => a.supply - b.supply).slice(0, 60), m => pct(m.supply, true)) +
     `<div class="card span4"><h4>UNUSUAL ACTIVITY</h4><div class="cb">${news.slice(0, 120).map(newsRow).join('') || '<div class="hint">Nothing unusual since the last close.</div>'}</div></div>`;
-  el.querySelectorAll('canvas[data-mix]').forEach(cv => { const s2 = IX[cv.dataset.mix]; spark(cv, s2.ser.map(p => p[1]), s2.chg >= 0); });
+  sparks([...el.querySelectorAll('canvas[data-mix]')].map(cv => { const s2 = IX[cv.dataset.mix]; return [cv, s2.ser.map(p => p[1]), s2.chg >= 0]; }));
 }
 
 // ---------------------------------------------------------------- terminal shell (Bloomberg style): functions, command line, pages, history
@@ -996,7 +998,7 @@ function farmPicks(k, n, sm) {
   }).filter(x => x.m.avgQ >= 5 || (x.pd || 0) >= 2).sort((a, b) => b.v - a.v).slice(0, n);
 }
 const pdTxt = v => v == null ? '<span class="mut">-</span>' : v >= 10 ? Math.round(v).toLocaleString() : v.toFixed(1);
-function sparkAll(root) { root.querySelectorAll('canvas[data-bix]').forEach(cv => { const x = IX[cv.dataset.bix]; if (x) spark(cv, x.ser.map(p => p[1]), x.chg >= 0); }); root.querySelectorAll('canvas[data-isp]').forEach(cv => { const m = metrics[cv.dataset.isp]; if (m) spark(cv, m.spark, m.d1 >= 0); }); }
+function sparkAll(root) { sparks([...[...root.querySelectorAll('canvas[data-bix]')].filter(cv => IX[cv.dataset.bix]).map(cv => { const x = IX[cv.dataset.bix]; return [cv, x.ser.map(p => p[1]), x.chg >= 0]; }), ...[...root.querySelectorAll('canvas[data-isp]')].filter(cv => metrics[cv.dataset.isp]).map(cv => { const m = metrics[cv.dataset.isp]; return [cv, m.spark, m.d1 >= 0]; })]); }
 
 function renderPage() {
   const el = $('#page'); if (!S) return;
