@@ -3,6 +3,15 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v1.5.1 - 2026-12-09
+
+### Changed - importing a friend's data no longer replaces yours
+- **Load file / drag and drop now imports market history only.** From a friend's `Midas.lua` it takes the price history, intraday scans and item names; from `Auctionator.lua` its price history. It **never** takes their characters, gold, bags, bank, mail, auctions, trades or net worth, so your Positions, Account values and Report stay yours.
+- **Imports are saved** (in the terminal's browser storage) and merged in every time the terminal opens, even after closing the window or restarting the PC, until you remove them.
+- **Your own data always wins.** Imports only fill in days and items you don't have.
+- **Logs tab > Imported market data** lists each import (file, source, realm, items, date range) with a **Remove** button.
+- Tested: importing a full `Midas.lua` + `Auctionator.lua` into a fresh install went from 7,130 to 37,240 item-days of history with none of the sender's characters or trades, survived a reload, and Remove took it back out.
+
 ## v1.5.0 - 2026-12-09
 
 ### New

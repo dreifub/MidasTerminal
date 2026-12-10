@@ -129,6 +129,7 @@ MT.buildModel = function buildModel(files, api) {
   Object.entries(db.names || {}).forEach(([k, v]) => names[k] = v);
   Object.values((db.trade || {}).log || {}).forEach(e => { if (e && e.id && e.name) names[e.id] = e.name; });
   Object.entries(farm.items || {}).forEach(([k, v]) => { if (v && v.n) names[k] = v.n; });
+  (files.imports || []).forEach(imp => Object.entries(imp.names || {}).forEach(([k, v]) => { if (v && !names[k]) names[k] = v; }));
 
   const scopes = {};
   const scopeOf = name => scopes[name] || (scopes[name] = { name, items: {}, book: {}, nw: [], trades: [], hold: {}, api: false });
@@ -189,7 +190,26 @@ MT.buildModel = function buildModel(files, api) {
 
   // Auctionator price history (files.atr from MT.parseAuctionator): fills the days Midas and the
   // Blizzard feed don't have - often weeks before either was set up
-  if (files.atr) Object.entries(files.atr).forEach(([realm, R]) => {
+  // imported market history (Load file / drag and drop; saved in the browser): fills only days and items
+  // your own data doesn't have - never touches characters, gold or trades
+  const atrAll = {};
+  const addAtr = A => Object.entries(A || {}).forEach(([realm, R]) => { const T = atrAll[realm] || (atrAll[realm] = {}); Object.entries(R).forEach(([id, days]) => { const D = T[id] || (T[id] = {}); Object.entries(days).forEach(([d, v]) => { if (!D[d]) D[d] = v; }); }); });
+  addAtr(files.atr);
+  (files.imports || []).forEach(imp => {
+    if (imp.kind === 'atr') { addAtr(imp.atr); return; }
+    Object.entries(imp.realms || {}).forEach(([scope, items]) => {
+      const S = scopeOf(scope), tails = (imp.intra2 || {})[scope] || {};
+      Object.entries(items).forEach(([key, s]) => {
+        if (!/^\d+$/.test(key) || !s || typeof s !== 'object') return;
+        const it = S.items[key] || (S.items[key] = { daily: [], pts: [] });
+        const have = new Set(it.daily.map(r => r[0])); let added = false;
+        Object.entries(s).forEach(([d, v]) => { if (v && v.low > 0 && !have.has(+d)) { it.daily.push([+d, v.low, v.qty || 0, v.cur || v.low, v.ts || 0]); added = true; } });
+        if (added) it.daily.sort((a, b) => a[0] - b[0]);
+        if (typeof tails[key] === 'string') { const hv = new Set(it.pts.map(p => p[0])); decodeTail(tails[key]).forEach(p => { if (!hv.has(p[0])) it.pts.push(p); }); }
+      });
+    });
+  });
+  if (Object.keys(atrAll).length) Object.entries(atrAll).forEach(([realm, R]) => {
     if (!Object.keys(R).length) return;
     const name = MT.atrScope(realm, Object.keys(scopes)) || (Object.keys(scopes).length ? null : realm);
     if (!name) return;
@@ -338,6 +358,22 @@ MT.parseAuctionator = function parseAuctionator(text) {
     });
   });
   return out;
+};
+// market-only copy of someone's Midas data for importing: price history, intraday scans and item names.
+// Characters, gold, bags, bank, mail, auctions, trades and net worth are left out on purpose.
+MT.marketOnly = function marketOnly(db) {
+  const realms = {}, intra2 = {};
+  Object.entries(db.realms || {}).forEach(([scope, items]) => { const o = realms[scope] = {}; Object.entries(items || {}).forEach(([k, v]) => { if (/^\d+$/.test(k) && v && typeof v === 'object') o[k] = v; }); });
+  Object.entries(db.intra2 || {}).forEach(([scope, t]) => { intra2[scope] = t; });
+  return { kind: 'midas', realms, intra2, names: db.names || {} };
+};
+// summary of an import for the Logs tab: realms, items, first and last day
+MT.importInfo = function importInfo(imp) {
+  let lo = 1e9, hi = 0, items = 0; const realms = [];
+  const scan = (realm, R, dayKeys) => { realms.push(realm); Object.values(R).forEach(v => { items++; dayKeys(v).forEach(d => { d = +d; if (d < lo) lo = d; if (d > hi) hi = d; }); }); };
+  if (imp.kind === 'atr') Object.entries(imp.atr || {}).forEach(([r, R]) => { if (Object.keys(R).length) scan(r, R, v => Object.keys(v)); });
+  else Object.entries(imp.realms || {}).forEach(([r, R]) => { if (Object.keys(R).length) scan(r, R, v => Object.keys(v).filter(k => /^\d+$/.test(k))); });
+  return { realms, items, from: lo < 1e9 ? lo : null, to: hi || null };
 };
 // Auctionator realm names ("PvP Horde") -> our scope names ("Forever US PvP Horde")
 MT.atrScope = (realm, scopes) => scopes.find(sc => sc === realm || sc.endsWith(' ' + realm)) || null;

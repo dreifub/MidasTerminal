@@ -368,6 +368,13 @@ function renderRight() {
   $('#l2age').textContent = '';
   if (rtab === 'sum') renderSummary(); else if (rtab === 'l2') renderL2(); else renderTicket();
 }
+// imported market history (Load file / drag and drop)
+function importsHtml() {
+  const fmt = d => d == null ? '?' : MT.dayDate(d).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  const rows = imports.map(x => `<tr><td class="l">${esc(x.file)}</td><td class="l">${x.kind === 'atr' ? 'Auctionator' : 'Midas'}</td><td class="l">${esc((x.info.realms || []).join(', '))}</td><td>${(x.info.items || 0).toLocaleString()}</td><td>${fmt(x.info.from)} - ${fmt(x.info.to)}</td><td>${new Date(x.added).toLocaleDateString()}</td><td><button class="btn2" data-delimp="${esc(x.key)}">Remove</button></td></tr>`).join('');
+  return `<div class="ph"><h3>Imported market data</h3><span class="mut" style="font-size:10.5px">from friends' Midas.lua / Auctionator.lua - prices only, never their characters, gold or trades. Your own data always wins. Add more with <b>Load file</b> or by dropping a file here.</span></div>
+    <table class="t"><thead><tr><th class="l">File</th><th class="l">From</th><th class="l">Realm</th><th>Items</th><th>Days</th><th>Added</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="7" class="mut">Nothing imported.</td></tr>'}</tbody></table>`;
+}
 // data coverage (missed hours) and storage, from the collector's snapshot times
 function coverageHtml() {
   const cv = (S && S.coverage) || [], st = S && S.storage;
@@ -665,7 +672,7 @@ function renderBottom0() {
     el.innerHTML = `<div class="bar"><b>Last collector run:</b> ${lr ? `${new Date(lr.ts * 1000).toLocaleString()} &middot; ${lr.ok ? '<span class="up">OK</span>' : '<span class="dn">FAILED</span> &middot; ' + esc(lr.msg || '')}${lr.ok ? ` &middot; ${(lr.auctions || 0).toLocaleString()} auctions, ${(lr.items || 0).toLocaleString()} items, ${lr.seconds}s` : ''} &middot; v${esc(lr.version || '?')}` : '<span class="mut">none yet (auto-tracking off, or the collector has not run)</span>'}
       <span style="flex:1"></span><a class="btn" target="_blank" rel="noopener" href="${esc(reportUrl(''))}" title="Opens a pre-filled GitHub issue for the developer. You review it and click Submit (needs a GitHub account). Your username is masked in file paths; your API secret is never in the log.">Report to developer</a>
       <button class="btn2" data-act="copylog">Copy log</button><button class="btn2" data-act="clearjs">Clear dashboard errors</button></div>
-      ${coverageHtml()}
+      ${importsHtml()}${coverageHtml()}
       <table class="t"><thead><tr><th>Time</th><th class="l">Source</th><th class="l">Error</th><th class="l">How to fix</th></tr></thead><tbody>
       ${errs.map(e => `<tr><td class="mut">${new Date(e.ts * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</td><td class="l">${esc(e.src)}</td><td class="l" style="white-space:normal">${esc(mask(e.msg))}</td><td class="l mut" style="white-space:normal">${esc(e.hint || '')}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">No errors logged. &#10003;</td></tr>'}</tbody></table>
       <p class="hint">Collector, launcher and installer errors come from <code>%LOCALAPPDATA%\\MidasTerminal\\errors.log</code>. Dashboard errors are kept in this browser.</p>`;
@@ -992,7 +999,7 @@ function select(id) { id = +id; if (!metrics[id]) return; sel = id; $('#qres').s
   if (view === 'charts') { slots[activeSlot] = id; store.set('slots', slots); renderCharts(); return; }
   if (view !== 'trade') { view = 'trade'; store.set('view', view); renderAll(); return; } renderWL(); renderQuote(); if (['alert'].includes(bottomTab)) renderBottom(); }
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-fk],[data-cmd],[data-slot],[data-stf],[data-open],[data-wlact],[data-pre],[data-cm],[data-cp],[data-view],[data-rt],[data-star],[data-id],[data-src],[data-fs],[data-tf],[data-ct],[data-ov],[data-lt],[data-bt],[data-sort],[data-act],[data-delalert],[data-delpalert],[data-delevent],[data-rsd],[data-rp],[data-cma]');
+  const t = e.target.closest('[data-fk],[data-cmd],[data-slot],[data-stf],[data-open],[data-wlact],[data-pre],[data-cm],[data-cp],[data-view],[data-rt],[data-star],[data-id],[data-src],[data-fs],[data-tf],[data-ct],[data-ov],[data-lt],[data-bt],[data-sort],[data-act],[data-delalert],[data-delpalert],[data-delevent],[data-rsd],[data-rp],[data-cma],[data-delimp]');
   if (!e.target.closest('#univw')) $('#univ').classList.remove('show');
   if (!e.target.closest('#cmenu')) hideMenu();
   const ktr = e.target.closest('table.t tbody tr[data-id]'); if (ktr) setKf(ktr, true); else if (e.target.closest('#wl')) setKf(null);   // watchlist clicks give the arrows back to the watchlist
@@ -1000,6 +1007,7 @@ document.addEventListener('click', e => {
   if (!t) { if (!e.target.closest('#sw')) $('#qres').style.display = 'none'; return; }
   const ds = t.dataset;
   if (ds.cma) { menuAct(ds.cma, +ds.cid); hideMenu(); return; }
+  if (ds.delimp) { removeImport(ds.delimp); return; }
   if (ds.fk) { const f = FK.find(x => x[0] === ds.fk); if (f) f[3](); return; }
   if (ds.cmd) { runCommand(ds.cmd); return; }
   if (ds.stf) { const [i, v] = ds.stf.split(':'); slotTf[+i] = v; activeSlot = +i; store.set('slotTf', slotTf); renderCharts(); return; }
@@ -1129,23 +1137,47 @@ async function fileBytes(f) {
   for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode.apply(null, b.subarray(i, i + 32768));
   return s;
 }
+// ---------------------------------------------------------------- imported market data
+// Load file / drag and drop = import someone's MARKET history (Midas.lua or Auctionator.lua). Only prices are
+// kept - never their characters, gold or trades - and it is saved in this browser (IndexedDB) so it is merged
+// in every time the terminal opens, until removed on the Logs tab. Your own data always wins.
+const IDB = { db: null,
+  open() { return this.db || (this.db = new Promise((ok, no) => { const r = indexedDB.open('midas-terminal', 1); r.onupgradeneeded = () => r.result.createObjectStore('imports', { keyPath: 'key' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); })); },
+  async tx(mode, fn) { const db = await this.open(); return new Promise((ok, no) => { const t = db.transaction('imports', mode), st = t.objectStore('imports'); const r = fn(st); t.oncomplete = () => ok(r && r.result); t.onerror = () => no(t.error); }); },
+  all() { return this.tx('readonly', st => st.getAll()); }, put(v) { return this.tx('readwrite', st => st.put(v)); }, del(k) { return this.tx('readwrite', st => st.delete(k)); },
+};
+let imports = [];
+async function loadImports() { try { imports = (await IDB.all()) || []; } catch (e) { imports = []; if (window.MT_logError) window.MT_logError('Reading imported data: ' + e.message); } files.imports = imports; }
 async function readFiles(list) {
-  const got = {};
+  const done = [];
   for (const f of list) {
-    const raw = await fileBytes(f);
-    if (/AUCTIONATOR_PRICE_DATABASE\s*=/.test(raw)) { try { got.atr = MT.parseAuctionator(raw); } catch (e) { flash('Could not read Auctionator data: ' + e.message); } continue; }
-    const txt = new TextDecoder('utf-8').decode(Uint8Array.from(raw, c => c.charCodeAt(0)));
-    if (/MidasFarmDB\s*=/.test(txt)) got.farm = MT.parseLua(txt).MidasFarmDB;
-    else if (/MidasDB\s*=/.test(txt)) got.midas = MT.parseLua(txt).MidasDB;
+    try {
+      const raw = await fileBytes(f);
+      let imp = null;
+      if (/AUCTIONATOR_PRICE_DATABASE\s*=/.test(raw)) imp = { kind: 'atr', atr: MT.parseAuctionator(raw) };
+      else {
+        const txt = new TextDecoder('utf-8').decode(Uint8Array.from(raw, c => c.charCodeAt(0)));
+        if (/MidasDB\s*=/.test(txt) && !/MidasFarmDB\s*=/.test(txt)) imp = MT.marketOnly(MT.parseLua(txt).MidasDB || {});
+        else if (/MidasFarmDB\s*=/.test(txt)) { flash('MidasFarm.lua holds characters and recipes, not market data - nothing to import'); continue; }
+      }
+      if (!imp) { flash(f.name + ' is not Midas.lua or Auctionator.lua'); continue; }
+      const info = MT.importInfo(imp);
+      if (!info.items) { flash(f.name + ' has no market history in it'); continue; }
+      Object.assign(imp, { key: imp.kind + ':' + f.name + ':' + info.from + '-' + info.to, file: f.name, added: Date.now(), info });
+      imports = imports.filter(x => x.key !== imp.key); imports.push(imp);
+      try { await IDB.put(imp); } catch (e) { flash('Could not save the import: ' + e.message); }
+      done.push(`${f.name}: ${info.items.toLocaleString()} items, ${MT.dayDate(info.from).toLocaleDateString([], { month: 'short', day: 'numeric' })} - ${MT.dayDate(info.to).toLocaleDateString([], { month: 'short', day: 'numeric' })}`);
+    } catch (e) { flash('Could not read ' + f.name + ': ' + e.message); }
   }
-  if (!got.midas && !got.farm && !got.atr) { flash('That is not Midas.lua, MidasFarm.lua or Auctionator.lua'); return; }
-  files = Object.assign({}, files, got);
-  rebuild(); flash('Loaded ' + Object.keys(got).map(k => ({ midas: 'Midas.lua', farm: 'MidasFarm.lua', atr: 'Auctionator.lua' })[k]).join(' + '));
+  if (!done.length) return;
+  files.imports = imports; rebuild();
+  flash('Imported market history (no characters): ' + done.join('; '));
 }
+async function removeImport(key) { imports = imports.filter(x => x.key !== key); files.imports = imports; try { await IDB.del(key); } catch (e) { } rebuild(); renderBottom(); flash('Import removed'); }
 function rebuild() {
   const keep = sel;
   prevCur = {}; Object.values(metrics).forEach(m => { prevCur[m.id] = m.cur; });
-  if (files.midas || files.atr || window.MIDAS_API) setModel(MT.buildModel(files, window.MIDAS_API || null));
+  if (files.midas || files.atr || (files.imports && files.imports.length) || window.MIDAS_API) setModel(MT.buildModel(files, window.MIDAS_API || null));
   else if (window.MIDAS_MODEL) setModel(window.MIDAS_MODEL);
   if (keep && metrics[keep]) select(keep);
   changed = {}; Object.values(metrics).forEach(m => { const p = prevCur[m.id]; if (p && p !== m.cur) changed[m.id] = m.cur > p ? 1 : -1; });
@@ -1165,6 +1197,8 @@ try {
     const W = window.MIDAS_MODEL; setModel(MT.buildModel(W.files || {}, W.api || null));
   } else $('#empty').style.display = 'flex';
 } catch (err) { console.error(err); if (window.MT_logError) window.MT_logError('Loading data: ' + err.message); $('#empty').style.display = 'flex'; $('#empty-msg').textContent = 'Could not read the data: ' + err.message; }
+// saved imports (market history from friends' files) load in the background, then merge in
+loadImports().then(() => { if (imports.length) { $('#empty').style.display = 'none'; rebuild(); } });
 
 // desktop mode: the launcher refreshes data.js on every WoW save and the collector writes api_data.js hourly
 if (location.protocol === 'file:') {
