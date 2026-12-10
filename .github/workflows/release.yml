@@ -16,6 +16,7 @@ jobs:
         run: |
           V="v$(tr -d '[:space:]' < VERSION)"
           echo "V=$V" >> "$GITHUB_ENV"
+          printf "window.MT_VERSION = '%s';\n" "${V#v}" > dashboard/version.js
           mkdir -p dist/MidasTerminal
           cp -r addon dashboard installer docs Install.bat Uninstall.bat README.md CHANGELOG.md VERSION dist/MidasTerminal/
           cd dist && zip -r "MidasTerminal-$V.zip" MidasTerminal

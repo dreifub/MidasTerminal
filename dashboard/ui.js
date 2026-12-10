@@ -29,7 +29,7 @@ const store = {
 };
 let M = null, S = null, metrics = {}, sel = null, IX = {};
 let tf = store.get('tf', '1M'), ctype = store.get('ctype', 'candle'), ov = Object.assign({ ma7: true, ma20: false, fair: true, bb: false, rsi: false, macd: false }, store.get('ov', {})), cmpId = null;
-let leftTab = 'watch', bottomTab = store.get('bt', 'farm'), view = store.get('view', 'trade'), rtab = store.get('rtab', 'sum'), KS = null;
+let leftTab = 'watch', bottomTab = store.get('bt', 'farm'), view = 'page', rtab = store.get('rtab', 'sum'), KS = null;
 let srcOn = store.get('src', null), farmSort = store.get('farmSort', 'value');
 let stars = store.get('stars', []), alerts = store.get('alerts', []);
 let sorts = Object.assign({ pos: 'value', flip: 'profit', scr: 'score', craft: 'best', de: 'profit' }, store.get('sorts', {}));
@@ -43,7 +43,7 @@ if (!wls.lists[wls.active]) wls.active = Object.keys(wls.lists)[0];
 stars = wls.lists[wls.active];
 const saveWls = () => { stars = wls.lists[wls.active]; store.set('wls', wls); };
 Object.assign(MT.universe, store.get('univ', {}));
-let theme = store.get('theme', 'dark'); document.documentElement.dataset.theme = theme === 'bbg' ? 'bbg' : '';
+let theme = store.get('theme2', 'bbg'); document.documentElement.dataset.theme = theme === 'bbg' ? 'bbg' : '';
 let slots = store.get('slots', [null, null, null, null]), activeSlot = 0, slotTf = store.get('slotTf', ['1M', '1W', '1M', '3D']);
 let preset = store.get('preset', 'all'), tsOnlySel = false, prevCur = null, changed = {};
 
@@ -58,12 +58,16 @@ function setModel(model) {
   const pref = store.get('scope', null);
   const scope = keys.includes(pref) ? pref : (keys.find(k => /Forever US PvP Horde/.test(k)) || keys[0]);
   if (!srcOn) { srcOn = { drop: true }; ['herb', 'mine', 'skin', 'fish'].forEach(p => srcOn[p] = !!M.profs[p]); }
-  $('#scope').innerHTML = keys.map(k => `<option ${k === scope ? 'selected' : ''}>${esc(k)}</option>`).join('');
   if (!scope) { $('#empty').style.display = 'flex'; return; }
   selectScope(scope);
 }
+function fillScope() {
+  const el = $('#scope'); if (!el || !M) return;
+  const keys = Object.keys(M.scopes).filter(k => Object.keys(M.scopes[k].items).length), cur = store.get('scope', null);
+  el.innerHTML = keys.map(k => `<option ${k === cur ? 'selected' : ''}>${esc(k)}</option>`).join('');
+}
 function selectScope(sc) {
-  store.set('scope', sc); S = M.scopes[sc]; metrics = {};
+  store.set('scope', sc); S = M.scopes[sc]; metrics = {}; newsCache = null; fillScope();
   $('#empty').style.display = 'none';
   Object.entries(S.items).forEach(([id, it]) => { const m = MT.analyze(it, S.last); if (m) { m.id = +id; metrics[id] = m; } });
   IX = MT.indices(S);
@@ -96,10 +100,13 @@ function reportUrl(extra) {
 }
 
 function renderAll() {
-  document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === view));
-  $('#trade').style.display = view === 'trade' ? '' : 'none'; $('#markets').style.display = view === 'markets' ? 'grid' : 'none'; $('#charts').style.display = view === 'charts' ? 'grid' : 'none';
-  renderIdx(); renderErrPill(); renderFkeys();
-  if (view === 'markets') renderMarkets(); else if (view === 'charts') renderCharts(); else { renderWL(); renderQuote(); renderBottom(); }
+  if (!S) return;
+  $('#trade').style.display = view === 'trade' ? '' : 'none'; $('#trade').classList.toggle('full', view === 'trade' && full);
+  $('#markets').style.display = view === 'markets' ? 'grid' : 'none'; $('#charts').style.display = view === 'charts' ? 'grid' : 'none'; $('#page').style.display = view === 'page' ? '' : 'none';
+  $('#idx').style.display = view === 'page' && page.k === 'brief' ? 'none' : '';
+  renderIdx(); renderErrPill(); renderFkeys(); renderUpd(); renderNewsbar();
+  if (view === 'markets') renderMarkets(); else if (view === 'charts') renderCharts(); else if (view === 'page') renderPage(); else if (full) renderBottom(); else { renderWL(); renderQuote(); renderBottom(); }
+  numberLines();
 }
 
 function renderFeed() {
@@ -115,7 +122,7 @@ function renderFeed() {
   const ub = $('#umbral'); if (ub) ub.style.display = S.umbral ? '' : 'none';
   f.title = S.api ? `Hourly auto-tracking is on (${(S.api.auctions || 0).toLocaleString()} auctions in the last pull)` : 'Auto-tracking is off: run "Midas Terminal - API setup" from the Start menu to turn on hourly updates';
 }
-setInterval(() => { $('#clock').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }, 1000);
+setInterval(() => { const d = new Date(); $('#clock').textContent = d.toLocaleDateString([], { month: 'short', day: '2-digit' }) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }); }, 1000);
 
 // ---------------------------------------------------------------- sparkline
 function spark(cv, vals, up) {
@@ -179,11 +186,12 @@ function ensureHist(id) {
   histState[b] = 'loading';
   const sc = document.createElement('script'); sc.src = 'hist/b' + String(b).padStart(2, '0') + '.js?d=' + today;
   sc.onload = () => { histState[b] = 'done'; sc.remove(); const ids = MT.mergeHist(S, b); refreshMetrics(ids);
-    if (ids.map(Number).includes(+sel) && view === 'trade') renderQuote(); else if (view === 'charts' && ids.map(Number).some(i => slots.includes(i))) renderCharts(); };
+    if (view === 'page' && page.k === 'hp' && ids.map(Number).includes(+page.id)) renderAll(); else if (ids.map(Number).includes(+sel) && view === 'trade') renderQuote(); else if (view === 'charts' && ids.map(Number).some(i => slots.includes(i))) renderCharts(); };
   sc.onerror = () => { histState[b] = 'none'; sc.remove(); };   // no history file yet
   document.head.appendChild(sc);
 }
 function renderQuote() {
+  if (view !== 'trade' || full) { store.set('sel', sel); return; }
   ensureHist(sel);
   const m = metrics[sel]; if (!m) return;
   store.set('sel', sel);
@@ -521,7 +529,7 @@ function farmList() {
   const rows = Object.keys(CAT).map(id => metrics[id]).filter(m => m && srcOn && srcOn[srcOf(m.id)]);
   return rows.sort((a, b) => farmSort === 'trend' ? b.heat - a.heat : b.score - a.score);
 }
-function renderBottom() { renderBottom0(); applySorts($('#bbody')); applyFlash($('#bbody')); restoreKf($('#bbody')); renderFkeys(); }
+function renderBottom() { renderBottom0(); applySorts($('#bbody')); applyFlash($('#bbody')); restoreKf($('#bbody')); renderFhead(); numberLines(); }
 function renderBottom0() {
   document.querySelectorAll('[data-bt]').forEach(b => b.classList.toggle('on', b.dataset.bt === bottomTab));
   const el = $('#bbody'); store.set('bt', bottomTab);
@@ -704,16 +712,7 @@ function renderMarkets() {
   const p5 = ser => ser.length > 5 ? ser[ser.length - 1][1] / ser[ser.length - 6][1] - 1 : null;
   const secs = MT.SECTORS.filter(([k]) => IX[k] && k !== 'MIDAS');
   const maxAbs = Math.max(.01, ...secs.map(([k]) => Math.abs(IX[k].chg)));
-  // unusual activity headlines
-  const news = [];
-  all.forEach(m => {
-    const t = `<b>${esc(tickOf(m.id))}</b> ${esc(nameOf(m.id))}`;
-    if (m.d1 > .25 && m.qty >= 10) news.push([m.d1, `${t} jumps ${(m.d1 * 100).toFixed(0)}% to ${mtx(m.cur)}${m.supply < -.15 ? ` as listings fall ${(-m.supply * 100).toFixed(0)}%` : ''}`, m.id, 'up']);
-    else if (m.d1 < -.25 && m.qty >= 10) news.push([-m.d1, `${t} drops ${(-m.d1 * 100).toFixed(0)}% to ${mtx(m.cur)}${m.supply > .3 ? ` on ${(m.supply * 100).toFixed(0)}% more supply` : ''}`, m.id, 'dn']);
-    else if (m.supply < -.4 && m.days >= 3 && m.qty >= 10) news.push([-m.supply * .8, `${t} supply squeeze: listings down ${(-m.supply * 100).toFixed(0)}% vs average`, m.id, 'info']);
-    if (m.cur >= m.hi && m.days >= 4 && m.qty >= 10 && m.d1 > .03) news.push([.3 + m.d1, `${t} hits a new tracked high at ${mtx(m.cur)}`, m.id, 'up']);
-  });
-  news.sort((a, b) => b[0] - a[0]);
+  const news = newsItems().filter(n => n.id);
   el.innerHTML = MT.SECTORS.filter(([k]) => IX[k]).map(([k, label]) => `<div class="card icard"><div class="mut" style="font-size:10.5px;letter-spacing:.08em">${k} &middot; ${label}</div><div style="display:flex;align-items:baseline;gap:8px"><b style="font-size:18px">${IX[k].v.toFixed(2)}</b>${box(IX[k].chg)}</div><canvas data-mix="${k}"></canvas></div>`).join('') +
     `<div class="card span2"><h4>MARKET BREADTH</h4>
       <div class="brd"><span style="width:${B.adv / tot * 100}%;background:var(--up)"></span><span style="width:${B.unch / tot * 100}%;background:#3a4252"></span><span style="width:${B.dec / tot * 100}%;background:var(--dn)"></span></div>
@@ -726,25 +725,97 @@ function renderMarkets() {
     list('TOP LOSERS', [...all].sort((a, b) => a.d1 - b.d1).slice(0, 12), m => pct(m.d1)) +
     (A => list(A.label, A.rows.slice(0, 12), m => mtx(A.val(m))))(activeRank(all)) +
     list('SUPPLY SQUEEZE', all.filter(m => m.days >= 3).sort((a, b) => a.supply - b.supply).slice(0, 12), m => pct(m.supply, true)) +
-    `<div class="card span4"><h4>UNUSUAL ACTIVITY</h4>${news.slice(0, 25).map(n => `<div class="news" data-id="${n[2]}" data-go="1"><span class="${n[3]}">&#9679;</span> ${n[1]}</div>`).join('') || '<div class="hint">Nothing unusual since the last close.</div>'}</div>`;
+    `<div class="card span4"><h4>UNUSUAL ACTIVITY</h4>${news.slice(0, 25).map(newsRow).join('') || '<div class="hint">Nothing unusual since the last close.</div>'}</div>`;
   el.querySelectorAll('canvas[data-mix]').forEach(cv => { const s2 = IX[cv.dataset.mix]; spark(cv, s2.ser.map(p => p[1]), s2.chg >= 0); });
 }
 
-// ---------------------------------------------------------------- terminal: function keys, commands, help, universe, theme
-const go = v => { view = v; store.set('view', v); renderAll(); };
-const bt = t => { bottomTab = t; if (view !== 'trade') go('trade'); else { renderBottom(); renderFkeys(); } };
-const FK = [['1', 'Markets', 'Markets overview', () => go('markets')], ['2', 'Trade', 'Quote, chart, order book', () => go('trade')], ['3', 'Charts', '2x2 chart workspace', () => go('charts')],
-  ['4', 'Positions', 'Positions, P&L, your auctions', () => bt('pos')], ['5', 'Flips', 'Flip finder', () => bt('flip')], ['6', 'Craft', 'Craft today', () => bt('craft')],
-  ['7', 'Screener', 'Screener', () => bt('scr')], ['8', 'Tape', 'Time and sales', () => bt('ts')], ['9', 'Alerts', 'Alerts', () => bt('alert')], ['0', 'Logs', 'Logs', () => bt('logs')]];
-function renderFkeys() {
-  const on = k => (k === '1' && view === 'markets') || (k === '2' && view === 'trade' && !['pos', 'flip', 'craft', 'scr', 'ts', 'alert', 'logs'].includes(bottomTab)) || (k === '3' && view === 'charts') ||
-    (view === 'trade' && { 4: 'pos', 5: 'flip', 6: 'craft', 7: 'scr', 8: 'ts', 9: 'alert', 0: 'logs' }[k] === bottomTab);
-  $('#fkeys').innerHTML = FK.map(([k, lab, d]) => `<button data-fk="${k}" title="${esc(d)}" class="${on(k) ? 'on' : ''}"><kbd>${k}</kbd>${esc(lab)}</button>`).join('') +
-    `<span class="sp"></span><button data-cmd="HELP" title="All keys and commands"><kbd>/</kbd>Command <kbd>?</kbd>Help</button>`;
+// ---------------------------------------------------------------- terminal shell (Bloomberg style): functions, command line, pages, history
+// Every screen is a FUNCTION with a mnemonic. Type  TICKER FUNC <GO>  or just  FUNC <GO>  (Enter = GO),
+// a line number + GO opens that line, MENU / Backspace goes back. Sector keys (yellow, F2-F9) open a sector.
+let page = { k: 'brief', id: null }, full = false, navHist = [], itemFn = 'DES';
+const SECKEYS = [['HERB', 'F2'], ['ORE', 'F3'], ['LEATH', 'F4'], ['CLOTH', 'F5'], ['ELEM', 'F6'], ['FISH', 'F7'], ['DROPS', 'F8'], ['MIDAS', 'F9']];
+const secLabel = k => (MT.SECTORS.find(s => s[0] === k) || [k, k])[1];
+const snap = () => ({ view, full, bottomTab, craftMode, page: Object.assign({}, page), sel, rtab, tf });
+function pushHist() { const s = snap(), t = navHist[navHist.length - 1]; if (!t || JSON.stringify(t) !== JSON.stringify(s)) navHist.push(s); if (navHist.length > 60) navHist.shift(); }
+function back() {
+  const s = navHist.pop(); if (!s) { flash('Nothing to go back to'); return; }
+  ({ view, full, bottomTab, craftMode, rtab, tf } = s); page = s.page; if (metrics[s.sel]) sel = s.sel; renderAll();
 }
-const CMDS = { MKTS: () => go('markets'), MARKETS: () => go('markets'), TRADE: () => go('trade'), CHARTS: () => go('charts'), POS: () => bt('pos'), FLIP: () => bt('flip'), CRAFT: () => bt('craft'),
-  SCRN: () => bt('scr'), SCREEN: () => bt('scr'), TS: () => bt('ts'), TAPE: () => bt('ts'), ALRT: () => bt('alert'), ALERTS: () => bt('alert'), LOGS: () => bt('logs'), HEAT: () => bt('heat'),
-  ACCT: () => bt('acct'), FARM: () => bt('farm'), REPORT: () => bt('rep'), REP: () => bt('rep'), EVENTS: () => bt('alert'), RESTOCK: () => { craftMode = 'restock'; store.set('craftMode', craftMode); bt('craft'); }, HELP: () => showHelp(), THEME: () => toggleTheme(), UNIV: () => toggleUniv() };
+const go = v => { pushHist(); view = v; full = false; if (v !== 'page') store.set('view', v); renderAll(); };
+const pg = (k, id, sec) => { pushHist(); view = 'page'; full = false; page = { k, id: id == null ? null : +id, sec: sec || null }; renderAll(); $('#page').scrollTop = 0; };
+const fullTab = (t, cm) => { pushHist(); bottomTab = t; if (cm) { craftMode = cm; store.set('craftMode', cm); } view = 'trade'; full = true; renderAll(); };
+const bt = t => fullTab(t);
+const openItem = (id, how) => {   // DES / GP / GIP / BOOK / TKT for an item
+  if (!metrics[id]) { flash('No price data for ' + nameOf(id)); return; }
+  pushHist(); sel = +id; view = 'trade'; full = false; store.set('view', 'trade');
+  itemFn = how || 'DES'; if (how === 'BOOK') rtab = 'l2'; else if (how === 'TKT') rtab = 'tkt'; else rtab = 'sum';
+  if (how === 'GIP') tf = '1D'; else if (how === 'GP' && (tf === '1D' || tf === '3D')) tf = '1M';
+  store.set('rtab', rtab); store.set('tf', tf); renderAll();
+};
+// the function directory: code -> [title, group, needs an item?, run(id)]
+const FN = {
+  BRIEF: ['Daily brief - news, indicators, what to farm and make today', 'Market', 0, () => pg('brief')],
+  TOP: ['Top news - market headlines', 'Market', 0, () => pg('top')],
+  N: ['News for an item (or all news)', 'Market', 0, id => pg('top', id)],
+  MKTS: ['Markets overview', 'Market', 0, () => go('markets')],
+  WEI: ['Sector indices monitor', 'Market', 0, () => pg('wei')],
+  MOST: ['Most active - gold traded', 'Market', 0, () => pg('most')],
+  MOV: ['Movers - gainers and losers', 'Market', 0, () => pg('mov')],
+  IMAP: ['Heatmap by sector', 'Market', 0, () => fullTab('heat')],
+  FARM: ['What to farm today, by sector', 'Market', 0, () => pg('farm')],
+  ECO: ['Calendar - resets, events, best days to sell', 'Market', 0, () => pg('eco')],
+  MON: ['Watchlist monitor', 'Market', 0, () => pg('mon')],
+  DES: ['Description - quote, key stats, fundamentals', 'Item', 1, id => openItem(id, 'DES')],
+  GP: ['Price graph (daily)', 'Item', 1, id => openItem(id, 'GP')],
+  GIP: ['Intraday price graph (hourly)', 'Item', 1, id => openItem(id, 'GIP')],
+  HP: ['Historical prices table', 'Item', 1, id => pg('hp', id)],
+  BOOK: ['Order book (level 2)', 'Item', 1, id => openItem(id, 'BOOK')],
+  TKT: ['Trade ticket - buy/sell calculator', 'Item', 1, id => openItem(id, 'TKT')],
+  TS: ['Time and sales (estimated sales tape)', 'Item', 0, id => { tsOnlySel = id != null; if (id != null) sel = +id; fullTab('ts'); }],
+  G: ['Chart workspace (2x2)', 'Item', 0, id => { if (id != null) { slots[activeSlot] = +id; store.set('slots', slots); sel = +id; } go('charts'); }],
+  PORT: ['Portfolio - holdings, P&L, your auctions', 'Trading', 0, () => fullTab('pos')],
+  FLIP: ['Flip finder', 'Trading', 0, () => fullTab('flip')],
+  CRFT: ['Crafting profit', 'Trading', 0, () => fullTab('craft', 'craft')],
+  DE: ['Disenchant finder', 'Trading', 0, () => fullTab('craft', 'de')],
+  ENCH: ['Enchant costs', 'Trading', 0, () => fullTab('craft', 'ench')],
+  RSTK: ['Restock shopping list', 'Trading', 0, () => fullTab('craft', 'restock')],
+  SCRN: ['Screener', 'Trading', 0, () => fullTab('scr')],
+  ALRT: ['Alerts - price, profit, events', 'Trading', 0, id => { if (id != null) sel = +id; fullTab('alert'); }],
+  REP: ['Trading report', 'Trading', 0, () => fullTab('rep')],
+  ACCT: ['Account - characters, gold, professions', 'Trading', 0, () => fullTab('acct')],
+  LOGS: ['Logs, data coverage, imports', 'Tools', 0, () => fullTab('logs')],
+  UPD: ['Updates - version, what\'s new, download', 'Tools', 0, () => pg('upd')],
+  HL: ['Function directory (this list)', 'Tools', 0, () => pg('fns')],
+  HELP: ['Keys and commands', 'Tools', 0, () => showHelp()],
+  THEME: ['Switch Bloomberg amber / dark theme', 'Tools', 0, () => toggleTheme()],
+  UNIV: ['Universe filter for movers and screens', 'Tools', 0, () => toggleUniv()],
+  MENU: ['Back to the previous screen', 'Tools', 0, () => back()],
+};
+const ALIAS = { MARKETS: 'MKTS', TRADE: 'DES', CHARTS: 'G', POS: 'PORT', CRAFT: 'CRFT', SCREEN: 'SCRN', TAPE: 'TS', QR: 'TS', ALERTS: 'ALRT', HEAT: 'IMAP', REPORT: 'REP', RESTOCK: 'RSTK', EVENTS: 'ALRT', NEWS: 'TOP', CN: 'N', BACK: 'MENU', GO: 'BRIEF', FUNC: 'HL', CAL: 'ECO', W: 'MON' };
+// which function is on screen right now (for the header bar and the menu)
+function curFn() {
+  if (view === 'page') return { code: { brief: 'BRIEF', top: page.id ? 'N' : 'TOP', wei: 'WEI', most: 'MOST', mov: 'MOV', farm: 'FARM', eco: 'ECO', mon: 'MON', hp: 'HP', upd: 'UPD', fns: 'HL', sect: page.sec }[page.k] || 'BRIEF', id: page.k === 'hp' || page.k === 'top' ? page.id : null };
+  if (view === 'markets') return { code: 'MKTS' };
+  if (view === 'charts') return { code: 'G' };
+  if (full) return { code: { pos: 'PORT', flip: 'FLIP', alert: 'ALRT', farm: 'FARM', scr: 'SCRN', ts: 'TS', heat: 'IMAP', rep: 'REP', acct: 'ACCT', logs: 'LOGS', craft: { craft: 'CRFT', de: 'DE', ench: 'ENCH', restock: 'RSTK' }[craftMode] || 'CRFT' }[bottomTab] || 'PORT', id: bottomTab === 'ts' && tsOnlySel ? sel : null };
+  return { code: rtab === 'l2' ? 'BOOK' : rtab === 'tkt' ? 'TKT' : (tf === '1D' || tf === '3D') ? 'GIP' : itemFn === 'GP' || itemFn === 'GIP' ? 'GP' : 'DES', id: sel };
+}
+function renderFhead() {
+  const c = curFn(), f = FN[c.code], sec = MT.SECTORS.find(s => s[0] === c.code);
+  const title = sec ? secLabel(c.code) + ' sector' : f ? f[0] : c.code;
+  const it = c.id && metrics[c.id] ? `<span class="fsec"><b>${esc(tickOf(c.id))}</b> ${esc(nameOf(c.id))}</span>` : '';
+  $('#fhead').innerHTML = `<span class="fcode">${esc(c.code)}</span>${it}<span class="ftitle">${esc(title)}</span><span class="sp"></span>
+    <span class="fact"><button data-act="back" title="Back (Backspace)">95) Back</button><button data-act="export" title="Download the table on screen as a CSV file">96) Export</button><button data-cmd="HL">97) Functions</button><button data-cmd="HELP">98) Help</button></span>`;
+  document.querySelectorAll('#fkeys [data-fn]').forEach(b => b.classList.toggle('on', b.dataset.fn === c.code));
+}
+function renderFkeys() {
+  if ($('#fkeys').childElementCount) { renderFhead(); return; }
+  const groups = [['BRIEF', 'TOP', 'MKTS', 'WEI', 'MOST', 'MOV', 'FARM', 'ECO', 'MON'], ['DES', 'GP', 'HP', 'BOOK', 'G'], ['PORT', 'FLIP', 'CRFT', 'DE', 'SCRN', 'ALRT', 'REP'], ['IMAP', 'LOGS']];
+  $('#fkeys').innerHTML = SECKEYS.map(([k, f]) => `<button class="skey" data-sec="${k}" title="${esc(secLabel(k))} sector (${f})">${k}</button>`).join('') + '<span class="fsep"></span>' +
+    groups.map(g => g.map(k => `<button data-fn="${k}" title="${esc(FN[k][0])}">${k}</button>`).join('')).join('<span class="fsep"></span>') +
+    `<span class="sp"></span><select id="scope" title="Market"></select><div id="univw" style="position:relative"><button class="btn2" id="univbtn" title="Universe: which items count as liquid enough for movers, ticker and screens">UNIV &#9662;</button><div id="univ" class="pop"></div></div><button class="btn2" data-cmd="THEME" title="Bloomberg amber or dark">THEME</button><button class="btn2" id="loadbtn" title="Import market history from a friend's Midas.lua or Auctionator.lua (prices only - never their characters). Saved until you remove it on the Logs tab.">LOAD</button>`;
+  fillScope(); renderFhead();
+}
 function profitCmd(t) {   // ALERT FLIP 20 | ALERT DE 10 30% | ALERT CRAFT 15 | ALERT CRAFT MOON 15 30%
   const m = t.match(/^ALERT\s+(FLIP|DE|CRAFT)\s+(?:(.+?)\s+)?([\d.]+)\s*G?(?:\s+([\d.]+)\s*%?)?$/i); if (!m) return false;
   const kind = m[1].toUpperCase() === 'FLIP' ? 'flip' : m[1].toUpperCase() === 'DE' ? 'de' : 'craft';
@@ -756,44 +827,77 @@ function eventCmd(t) {   // EVENT Phase 3 | EVENT 2026-12-01 Phase 3 | EVENT 12/
   const m = t.match(/^EVENT\s+(?:(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\s+)?(.+)$/i); if (!m) return false;
   let dt = new Date(); if (m[1]) { if (m[1].includes('-')) { const [y, mo, d] = m[1].split('-').map(Number); dt = new Date(y, mo - 1, d); } else { const [mo, d, y] = m[1].split('/').map(Number); dt = new Date(y ? (y < 100 ? 2000 + y : y) : new Date().getFullYear(), mo - 1, d); } }
   dt.setHours(0, 0, 0, 0); events.push({ d: Math.round((dt - new Date(2020, 0, 1)) / 864e5), label: m[2].trim() }); store.set('events', events);
-  if (view === 'trade') renderQuote(); else if (view === 'charts') renderCharts(); flash('Event added: ' + m[2].trim()); return true;
+  renderAll(); flash('Event added: ' + m[2].trim()); return true;
+}
+const fnCode = w => { w = (w || '').toUpperCase(); return FN[w] ? w : ALIAS[w] || null; };
+function runFn(code, id) {
+  if (MT.SECTORS.some(s => s[0] === code)) { pg('sect', null, code); return true; }
+  const f = FN[code]; if (!f) return false;
+  // like Bloomberg's loaded security: on an item screen, N / TS / G / ALRT apply to that item too
+  if (id == null && (f[2] || (['N', 'TS', 'G', 'ALRT'].includes(code) && curFn().id))) id = curFn().id || sel;
+  f[3](id == null ? null : +id); return true;
 }
 function runCommand(txt) {
   const t = txt.trim(), U = t.toUpperCase(); if (!t) return false;
-  if (CMDS[U]) { CMDS[U](); return true; }
+  if (/^\d{1,3}$/.test(t)) { openLine(+t); return true; }
+  if (MT.SECTORS.some(s => s[0] === U)) return runFn(U);
+  const c = fnCode(U); if (c) return runFn(c);
   if (profitCmd(t) || eventCmd(t)) return true;
   let m = U.match(/^ALERT\s+(.+?)\s*([<>])\s*([\d.]+)\s*G?$/);
   if (m) { const id = findItem(m[1]); if (!id) { flash('No match for ' + m[1]); return true; } alerts.push({ id: +id, op: m[2] === '<' ? 'below' : 'above', price: toCopper(m[3]) }); store.set('alerts', alerts); checkAlerts(); flash(`Alert: ${tickOf(id)} ${m[2] === '<' ? 'below' : 'above'} ${m[3]}g`); return true; }
   m = t.match(/^WL\s+(.+)$/i);
-  if (m) { const n = m[1].trim(); if (!wls.lists[n] && n !== 'Midas watch') wls.lists[n] = []; wls.active = n; saveWls(); leftTab = 'watch'; if (view !== 'trade') go('trade'); else renderWL(); flash('Watchlist: ' + n); return true; }
-  m = U.match(/^(.+?)\s+(GP|GO|DES|BOOK|TKT|TS)$/);
-  if (m) { const id = findItem(m[1]); if (id) { rtab = { DES: 'sum', BOOK: 'l2', TKT: 'tkt' }[m[2]] || rtab; store.set('rtab', rtab); if (m[2] === 'TS') { tsOnlySel = true; sel = +id; bt('ts'); } else select(id); return true; } }
-  const id = findItem(t); if (id) { select(id); return true; }
-  flash('Unknown ticker or command: ' + t); return true;
+  if (m) { const n = m[1].trim(); if (!wls.lists[n] && n !== 'Midas watch') wls.lists[n] = []; wls.active = n; saveWls(); leftTab = 'watch'; pg('mon'); flash('Watchlist: ' + n); return true; }
+  m = t.match(/^(.+?)\s+(\S+)$/);   // TICKER FUNCTION
+  if (m && fnCode(m[2])) { const id = findItem(m[1]); if (id) return runFn(fnCode(m[2]), id); }
+  const id = findItem(t); if (id) { runFn('DES', id); return true; }
+  flash('Unknown ticker or function: ' + t + '  (HL <GO> lists functions)'); return true;
+}
+// numbered lines: every row you can open on the current screen gets "1)", "2)", ... - type the number + GO
+let LINES = [];
+function lineRoot() { return view === 'page' ? $('#page') : view === 'markets' ? $('#markets') : view === 'trade' ? $('#bbody') : null; }
+function numberLines() {
+  document.querySelectorAll('[data-ln]').forEach(e => e.removeAttribute('data-ln'));
+  LINES = []; const root = lineRoot(); if (!root) return;
+  root.querySelectorAll('tbody tr[data-id], tbody tr[data-sec], tbody tr[data-fnl], .news[data-id], .tile[data-id]').forEach(e => {
+    if (!e.offsetParent || LINES.length >= 999) return;
+    LINES.push(e); (e.tagName === 'TR' ? e.cells[0] : e).setAttribute('data-ln', LINES.length);
+  });
+}
+function openLine(n) {
+  const e = LINES[n - 1]; if (!e || !document.contains(e)) { flash('No line ' + n + ' on this screen'); return; }
+  if (e.dataset.sec) runFn(e.dataset.sec); else if (e.dataset.fnl) runFn(e.dataset.fnl); else if (e.dataset.id) runFn('DES', +e.dataset.id);
+}
+// CSV export of the main table on screen
+function exportCsv() {
+  const root = lineRoot() || document; const t = (navOk() && root.contains(navTable) ? navTable : null) || [...root.querySelectorAll('table.t')].find(x => x.offsetParent);
+  if (!t) { flash('No table on this screen to export'); return; }
+  const q = v => /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+  const csv = [...t.rows].filter(r => r.offsetParent).map(r => [...r.cells].map(c => q(c.innerText.replace(/\s+/g, ' ').trim())).join(',')).join('\r\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `midas-${curFn().code.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); flash('Exported ' + a.download);
 }
 function showHelp() {
-  $('#helpbox').innerHTML = `<h3>MIDAS TERMINAL - KEYS &amp; COMMANDS</h3>
-    <table><tr><td><kbd>1</kbd>-<kbd>0</kbd></td><td>${FK.map(f => `<kbd>${f[0]}</kbd> ${f[1]}`).join(' &nbsp; ')}</td></tr>
-    <tr><td><kbd>/</kbd></td><td>Command line (type a ticker or a command, press Enter)</td></tr>
-    <tr><td><kbd>&uarr;</kbd> <kbd>&darr;</kbd></td><td>Move through the watchlist, or through search results</td></tr>
-    <tr><td><kbd>Esc</kbd></td><td>Close this / leave the command line</td></tr></table>
-    <h3 style="margin-top:14px">SORTING TABLES</h3><p class="mut">Click any column header to sort; click it again to flip high/low. <b>Shift+click</b> more headers to sort by them next, e.g. ROI then Cost (headers show &#9660;1, &#9660;2). Your sort stays put when new data arrives.</p>
+  $('#helpbox').innerHTML = `<h3>MIDAS TERMINAL - HOW IT WORKS</h3>
+    <p class="mut">Works like a Bloomberg terminal: every screen is a <b>function</b>. Just start typing - it goes into the command line - then press <kbd>Enter</kbd> (= <kbd>&lt;GO&gt;</kbd>).</p>
+    <table><tr><td><code>BRIEF</code></td><td>Daily brief (opens first): news, indicators, what to farm and make gold on today</td></tr>
+    <tr><td><code>RUNE</code> / <code>RUNE GP</code> / <code>RUNE HP</code></td><td>An item: description, price graph, historical prices. Any item function: <code>DES GP GIP HP BOOK TKT TS N ALRT G</code></td></tr>
+    <tr><td><code>HERB</code> <code>ORE</code> ... or <kbd>F2</kbd>-<kbd>F9</kbd></td><td>Sector keys (yellow): the sector index and every item in it</td></tr>
+    <tr><td><code>12</code> <kbd>Enter</kbd></td><td>Open line 12 on the current screen (the amber numbers)</td></tr>
+    <tr><td><kbd>Backspace</kbd> / <code>MENU</code></td><td>Back to the previous screen</td></tr>
+    <tr><td><kbd>PgUp</kbd> <kbd>PgDn</kbd></td><td>Page back / forward through the screen</td></tr>
+    <tr><td><code>N</code> <code>TS</code> <code>HP</code> ...</td><td>On an item screen, a function on its own applies to that item (like a loaded security)</td></tr>
+    <tr><td><code>HL</code></td><td>Every function with a description</td></tr>
+    <tr><td><kbd>&uarr;</kbd> <kbd>&darr;</kbd> <kbd>Enter</kbd></td><td>Move through the rows of the table you last clicked; Enter opens the item. <b>Right-click</b> a row for quick actions</td></tr>
+    <tr><td><kbd>F1</kbd> / <kbd>?</kbd></td><td>This help</td></tr><tr><td><kbd>Esc</kbd></td><td>Cancel: clear the command line / close this</td></tr></table>
     <h3 style="margin-top:14px">COMMANDS</h3><table>
-    <tr><td><code>RUNE</code></td><td>Open a ticker (or type part of an item name)</td></tr>
-    <tr><td><code>RUNE DES</code> / <code>BOOK</code> / <code>TKT</code> / <code>TS</code></td><td>Ticker + summary, order book, trade ticket, or its time &amp; sales</td></tr>
     <tr><td><code>ALERT RUNE &lt; 5</code></td><td>Price alert in gold (<code>&gt;</code> for above)</td></tr>
-    <tr><td><code>ALERT FLIP 20</code> / <code>ALERT DE 10</code> / <code>ALERT CRAFT MOON 15 30%</code></td><td>Profit alert: any flip, disenchant, or craft (any you know, or one product) making at least 20g (optional min ROI)</td></tr>
-    <tr><td><code>EVENT Phase 3</code> / <code>EVENT 2026-12-01 Reset</code></td><td>Mark an event on every chart (today, or a date); <code>EVENTS</code> lists them</td></tr>
-    <tr><td><code>REPORT</code> / <code>RESTOCK</code></td><td>Your trading report, or the restock shopping list</td></tr>
-    <tr><td><code>WL Flips</code></td><td>Switch to (or create) the watchlist "Flips"</td></tr>
-    <tr><td><code>MKTS TRADE CHARTS POS FLIP CRAFT SCRN TS ALRT LOGS HEAT ACCT FARM REPORT</code></td><td>Jump to a screen</td></tr>
-    <tr><td><code>UNIV</code></td><td>Universe filter: minimum price / listed / days for movers, ticker and screens</td></tr>
-    <tr><td><code>THEME</code></td><td>Dark or Bloomberg amber</td></tr></table>
-    <p class="mut">Charts workspace: click a panel to make it active, then pick items from search - they load into the active panel. Click any column header in any table to sort.</p>
-    <h3 style="margin-top:14px">TABLES</h3><p class="mut"><b>&uarr; &darr;</b> move through the rows of the table you last clicked (the quote follows), <b>Enter</b> opens the item, <b>Esc</b> leaves the table. <b>Right-click</b> any row or ticker for quick actions: open, chart, watchlist, price alert, Wowhead, copy name.</p>`;
+    <tr><td><code>ALERT FLIP 20</code> / <code>ALERT DE 10</code> / <code>ALERT CRAFT MOON 15 30%</code></td><td>Profit alert: any flip, disenchant, or craft making at least 20g (optional min ROI)</td></tr>
+    <tr><td><code>EVENT Phase 3</code> / <code>EVENT 2026-12-01 Reset</code></td><td>Mark an event on every chart and the ECO calendar</td></tr>
+    <tr><td><code>WL Flips</code></td><td>Switch to (or create) the watchlist "Flips"</td></tr></table>
+    <h3 style="margin-top:14px">SORTING</h3><p class="mut">Click a column header to sort, again to flip. <b>Shift+click</b> more headers to sort by them next (ROI then Cost). <b>96) Export</b> downloads the table as CSV.</p>`;
   $('#help').classList.add('show');
 }
-function toggleTheme() { theme = theme === 'bbg' ? 'dark' : 'bbg'; store.set('theme', theme); document.documentElement.dataset.theme = theme === 'bbg' ? 'bbg' : ''; renderAll(); }
+function toggleTheme() { theme = theme === 'bbg' ? 'dark' : 'bbg'; store.set('theme2', theme); document.documentElement.dataset.theme = theme === 'bbg' ? 'bbg' : ''; renderAll(); }
 function univCount() { const n = $('#u_n'); if (n) n.textContent = `${Object.values(metrics).filter(MT.inU).length.toLocaleString()} of ${Object.keys(metrics).length.toLocaleString()} items pass`; }
 function toggleUniv() {
   const u = MT.universe, el = $('#univ');
@@ -802,6 +906,262 @@ function toggleUniv() {
     <p class="mut" style="margin:6px 0 0" id="u_n"></p>`;
   univCount();
   el.classList.toggle('show');
+}
+
+// ---------------------------------------------------------------- news, pages (BRIEF TOP WEI MOST MOV FARM ECO MON HP sector UPD HL)
+let newsCache = null, pageFilter = {};
+const SEC_SRC = { HERB: 'herb', ORE: 'mine', LEATH: 'skin', FISH: 'fish' };
+const secIds = k => k === 'MIDAS' ? Object.keys(CAT) : Object.keys(CAT).filter(id => MT.sector(id) === k);
+const rcCache = {};
+function rcOf(id) { const k = S.last + ':' + id; return rcCache[k] || (rcCache[k] = MT.recent(S.items[id], S.last)); }
+function perDayOf(id, sm) { const r = rcOf(id); return r.perDay != null ? r.perDay : (sm && sm[id] != null ? sm[id] : null); }
+function chgN(id, n) {
+  const it = S.items[id], m = metrics[id]; if (!it || !m) return null;
+  for (let i = it.candles.length - 1; i >= 0; i--) if (it.candles[i].d <= S.last - n) return it.candles[i].c ? m.cur / it.candles[i].c - 1 : null;
+  return null;
+}
+function ixChg(k, n) {
+  const s = IX[k] && IX[k].ser; if (!s || s.length < 2) return null; const L = s[s.length - 1];
+  for (let i = s.length - 1; i >= 0; i--) if (s[i][0] <= L[0] - n) return L[1] / s[i][1] - 1;
+  return null;
+}
+// average weekday pattern of a sector from the hourly profiles: % vs its own average for Sun..Sat
+function secDow(k) {
+  const P = S.prof || {}, acc = [0, 0, 0, 0, 0, 0, 0], n = [0, 0, 0, 0, 0, 0, 0];
+  secIds(k).forEach(id => { const p = P[id]; if (!p || p[0] < 24) return; for (let d = 0; d < 7; d++) { const v = p[25 + d]; if (v > 0) { acc[d] += v / 1000 - 1; n[d]++; } } });
+  return n.some(Boolean) ? acc.map((a, i) => n[i] ? a / n[i] : null) : null;
+}
+const pctS = v => v == null ? '<span class="mut">-</span>' : pct(v);
+const nowHm = () => { const t = S.api ? (S.api.snapshotAt || S.api.updated) * 1000 : Date.now(); return new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }); };
+const tkn = id => `<span class="tk">${esc(tickOf(id))}</span> <span class="mut">${esc(nameOf(id))}</span>`;
+
+function newsItems() {
+  if (newsCache) return newsCache;
+  const out = [], all = Object.values(metrics).filter(MT.inU), sm = soldMap(), B = MT.breadth(metrics);
+  const T = m => `<b>${esc(tickOf(m.id))}</b> ${esc(nameOf(m.id))}`;
+  if (IX.MIDAS) { const c = IX.MIDAS.chg; out.push({ s: .95, h: `<b>MIDAS COMPOSITE ${c >= 0 ? 'UP' : 'DOWN'} ${Math.abs(c * 100).toFixed(2)}%</b> at ${IX.MIDAS.v.toFixed(2)}; ${B.adv.toLocaleString()} items advancing, ${B.dec.toLocaleString()} declining`, id: null, c: cls(c), sec: 'MIDAS' }); }
+  MT.SECTORS.forEach(([k, label]) => {
+    const x = IX[k]; if (!x || k === 'MIDAS' || Math.abs(x.chg) < .015) return;
+    const mem = secIds(k).map(id => metrics[id]).filter(m => m && m.days >= 2), up = mem.filter(m => m.d1 > .005).length;
+    const lead = [...mem].sort((a, b) => x.chg >= 0 ? b.d1 - a.d1 : a.d1 - b.d1)[0];
+    out.push({ s: 1 + Math.abs(x.chg) * 10, h: `<b>${label.toUpperCase()} ${x.chg >= 0 ? 'RISE' : 'FALL'} ${Math.abs(x.chg * 100).toFixed(1)}%</b>: ${up} of ${mem.length} up${lead ? `, led by ${esc(tickOf(lead.id))} ${esc(nameOf(lead.id))} ${lead.d1 > 0 ? '+' : ''}${(lead.d1 * 100).toFixed(0)}%` : ''}`, id: lead ? lead.id : null, c: x.chg >= 0 ? 'up' : 'dn', sec: k });
+  });
+  all.forEach(m => {
+    const sec = MT.sector(m.id) || 'OTHER', add = (s, h, c) => out.push({ s, h, id: m.id, c, sec });
+    if (m.d1 > .25 && m.qty >= 10) add(m.d1, `${T(m)} jumps ${(m.d1 * 100).toFixed(0)}% to ${mtx(m.cur)}${m.supply < -.15 ? ` as listings fall ${(-m.supply * 100).toFixed(0)}%` : ''}`, 'up');
+    else if (m.d1 < -.25 && m.qty >= 10) add(-m.d1, `${T(m)} drops ${(-m.d1 * 100).toFixed(0)}% to ${mtx(m.cur)}${m.supply > .3 ? ` on ${(m.supply * 100).toFixed(0)}% more supply` : ''}`, 'dn');
+    else if (m.supply < -.4 && m.days >= 3 && m.qty >= 10) add(-m.supply * .8, `${T(m)} supply squeeze: listings down ${(-m.supply * 100).toFixed(0)}% vs average`, 'info');
+    if (m.cur >= m.hi && m.days >= 4 && m.qty >= 10 && m.d1 > .03) add(.3 + m.d1, `${T(m)} hits a new tracked high at ${mtx(m.cur)}`, 'up');
+    else if (m.cur <= m.lo && m.days >= 4 && m.qty >= 10 && m.d1 < -.03) add(.3 - m.d1, `${T(m)} falls to a tracked low at ${mtx(m.cur)}`, 'dn');
+    const s24 = sm[m.id] || 0;
+    if (s24 >= 20) { const pd = rcOf(m.id).perDay; if (pd && s24 > 2.5 * pd) add(.4 + Math.min(1, s24 / pd / 10), `${T(m)} trades ${(s24 / pd).toFixed(1)}x its usual volume: ~${s24.toLocaleString()} sold in 24h`, 'info'); }
+  });
+  out.sort((a, b) => b.s - a.s);
+  return (newsCache = out);
+}
+const newsRow = n => `<div class="news"${n.id ? ` data-id="${n.id}" data-go="1"` : ''}><span class="ntime">${nowHm()}</span><span class="${n.c}">&#9679;</span> ${n.h}</div>`;
+let nbLast = '';
+function renderNewsbar() {
+  const el = $('#newsbar'); if (!el || !S) return;
+  const N = newsItems().slice(0, 18), html = N.map(n => `<span${n.id ? ` data-id="${n.id}" data-go="1"` : ''}><span class="${n.c}">&#9679;</span> ${n.h}</span>`).join('<i>&#9670;</i>');
+  if (html === nbLast) return; nbLast = html;
+  el.innerHTML = `<b class="nbl">TOP NEWS</b><div class="nbt"><div class="nbm" style="animation-duration:${Math.max(40, N.length * 9)}s">${html}<i>&#9670;</i>${html}</div></div>`;
+}
+
+function card(title, body, extra) { return `<div class="card ${extra || ''}"><h4>${title}</h4>${body}</div>`; }
+function chips(key, opts, def) { const cur = pageFilter[key] ?? def; return `<div class="bar presets">${opts.map(([v, l]) => `<button class="chip ${cur === v ? 'on' : ''}" data-pf="${v}">${l}</button>`).join('')}</div>`; }
+function farmPicks(k, n, sm) {
+  return secIds(k).map(id => metrics[id]).filter(m => m && m.days >= 2 && m.cur >= 100).map(m => {
+    const pd = perDayOf(m.id, sm), liq = pd != null ? Math.min(1, pd / 20) : Math.min(1, m.avgQ / 60);
+    return { m, pd, v: m.score * (0.35 + 0.65 * liq) };
+  }).filter(x => x.m.avgQ >= 5 || (x.pd || 0) >= 2).sort((a, b) => b.v - a.v).slice(0, n);
+}
+const pdTxt = v => v == null ? '<span class="mut">-</span>' : v >= 10 ? Math.round(v).toLocaleString() : v.toFixed(1);
+function sparkAll(root) { root.querySelectorAll('canvas[data-bix]').forEach(cv => { const x = IX[cv.dataset.bix]; if (x) spark(cv, x.ser.map(p => p[1]), x.chg >= 0); }); root.querySelectorAll('canvas[data-isp]').forEach(cv => { const m = metrics[cv.dataset.isp]; if (m) spark(cv, m.spark, m.d1 >= 0); }); }
+
+function renderPage() {
+  const el = $('#page'); if (!S) return;
+  const R = { brief: pBrief, top: pTop, wei: pWei, most: pMost, mov: pMov, farm: pFarm, eco: pEco, mon: pMon, hp: pHp, sect: pSect, upd: pUpd, fns: pFns }[page.k] || pBrief;
+  el.innerHTML = R(); applySorts(el); sparkAll(el); restoreKf(el);
+}
+function pBrief() {
+  const sm = soldMap(), B = MT.breadth(metrics), now = new Date(), dow = now.getDay(), tape = S.tape || [];
+  const traded = tape.reduce((a, t) => a + t.value, 0), units = tape.reduce((a, t) => a + t.units, 0), tot = B.adv + B.dec + B.unch || 1;
+  const feed = S.api ? `AH snapshot ${ago(S.api.snapshotAt || S.api.updated)} &middot; ${(S.api.auctions || 0).toLocaleString()} auctions` : `Midas scans, last ${fmtDay(S.last)}`;
+  let h = `<div class="bhead"><div><span class="btitle">MIDAS DAILY BRIEF</span><span class="bdate">${now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</span></div><div class="mut">${esc(store.get('scope', ''))} &middot; ${feed} &middot; ${Object.keys(metrics).length.toLocaleString()} items priced</div></div>`;
+  if (updNewer()) h += `<div class="ubar" data-fn="UPD">&#9650; <b>Midas Terminal v${esc(updInfo.latest)} is out</b> (you have v${esc(MYVER())}). Type <code>UPD</code> &lt;GO&gt; for what's new and the download.</div>`;
+  else if (justUpdated()) h += `<div class="ubar" data-fn="UPD">&#10003; <b>Updated to v${esc(MYVER())}.</b> Type <code>UPD</code> &lt;GO&gt; to see what's new.</div>`;
+  // indicators
+  h += `<div class="bind">${MT.SECTORS.filter(([k]) => IX[k]).map(([k, label]) => `<div class="bix" data-sec="${k}" title="${esc(label)}: ${IX[k].n} items, chain-linked daily, base 100 - click for the sector"><small>${k}</small><b>${IX[k].v.toFixed(2)}</b>${box(IX[k].chg)}<span class="mut">5D ${pctS(ixChg(k, 5))} &middot; 1M ${pctS(ixChg(k, 29))}</span><canvas data-bix="${k}"></canvas></div>`).join('')}
+    <div class="bix wide"><small>BREADTH</small><div class="brd" style="margin:4px 0"><span style="width:${B.adv / tot * 100}%;background:var(--up)"></span><span style="width:${B.unch / tot * 100}%;background:#444"></span><span style="width:${B.dec / tot * 100}%;background:var(--dn)"></span></div><span><b class="up">${B.adv}</b> up &middot; <b class="dn">${B.dec}</b> down &middot; ${B.hi} highs / ${B.lo} lows</span>
+    <span class="mut">${tape.length ? `Traded 24h <b class="gold">${mtx(traded)}</b> &middot; ${units.toLocaleString()} units` : 'Sales estimates need hourly auto-tracking'} &middot; Listed ${mtx(B.cap)}</span></div></div>`;
+  // what to farm, by sector
+  const secs = ['HERB', 'ORE', 'LEATH', 'CLOTH', 'ELEM', 'FISH', 'DROPS'].filter(k => IX[k]);
+  const picksBy = {}; secs.forEach(k => { picksBy[k] = farmPicks(k, 3, sm); });
+  const best = secs.map(k => picksBy[k][0] && Object.assign({ k }, picksBy[k][0])).filter(Boolean).sort((a, b) => b.v - a.v)[0];
+  const DOWN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const farm = `${best ? `<div class="bpick">TOP PICK TODAY: ${tkn(best.m.id)} <span class="mut">(${esc(secLabel(best.k))})</span> ${money(best.m.cur)} ${pct(best.m.d1)} &middot; ${esc(MT.signal(best.m)[0])}</div>` : ''}
+    <table class="t"><thead><tr><th>Item</th><th>Last</th><th>1D</th><th>7D</th><th>Sold/d</th><th>Signal</th></tr></thead>${secs.map(k => {
+    const dw = secDow(k), bd = dw ? dw.reduce((bi, v, i) => v != null && (bi < 0 || v > dw[bi]) ? i : bi, -1) : -1, prof = SEC_SRC[k] && M.profs[SEC_SRC[k]];
+    return `<tbody class="bsec"><tr class="sh"><td colspan="6"><b data-sec="${k}" style="cursor:pointer">${esc(secLabel(k).toUpperCase())}</b> ${box(IX[k].chg)}${prof ? ' <span class="up" title="One of your characters has this profession">&#10003;</span>' : ''}${bd >= 0 && dw[bd] > .003 ? ` <span class="mut">sells best ${DOWN[bd]} (+${(dw[bd] * 100).toFixed(1)}%)${bd === dow ? ' <b class="gold">= today</b>' : ''}</span>` : ''}</td></tr>
+      ${picksBy[k].map(p => { const [sg, sc] = MT.signal(p.m); return `<tr data-id="${p.m.id}"><td>${tkn(p.m.id)}</td><td>${mtx(p.m.cur)}</td><td>${pct(p.m.d1)}</td><td>${pctS(chgN(p.m.id, 7))}</td><td>${pdTxt(p.pd)}</td><td class="${sc}">${sg}</td></tr>`; }).join('') || '<tr><td colspan="6" class="mut">Not enough data yet</td></tr>'}</tbody>`;
+  }).join('')}</table>`;
+  // make gold today
+  const crafts = MT.crafts(S, metrics, M.vendor).filter(c => c.profit > 0 && c.m.avgQ >= 3 && !c.cd).sort((a, b) => (b.known.length ? 1 : 0) - (a.known.length ? 1 : 0) || b.best - a.best).slice(0, 6);
+  const flips = MT.flips(S, metrics, { minRoi: .15 }).filter(f => metrics[f.id].avgQ >= 3 && f.profit >= 5000).slice(0, 5);
+  const des = MT.disenchants(S, metrics, M.vendor).filter(d => d.profit >= 5000).slice(0, 4);
+  const P = MT.positions(S, metrics), pv = P.reduce((a, p) => a + p.value, 0), pd = P.reduce((a, p) => a + p.day, 0);
+  const under = undercutAuctions(), hits = profitHits().filter(x => x.hits.length).length + alerts.filter(a => { const mm = metrics[a.id]; return mm && (a.op === 'below' ? mm.cur <= a.price : mm.cur >= a.price); }).length;
+  const gold = `<table class="t"><thead><tr><th>Crafts</th><th>Profit</th><th>ROI</th></tr></thead><tbody>${crafts.map(c => `<tr data-id="${c.id}"><td>${tkn(c.id)}${c.known.length ? ' <span class="up" title="Known by ' + esc(c.known.join(', ')) + '">&#10003;</span>' : ''}</td><td class="up">${mtx(c.profit)}</td><td>${(c.roi * 100).toFixed(0)}%</td></tr>`).join('') || '<tr><td colspan="3" class="mut">No profitable crafts right now</td></tr>'}</tbody></table>
+    <table class="t"><thead><tr><th>Flips</th><th>Profit</th><th>ROI</th></tr></thead><tbody>${flips.map(f => `<tr data-id="${f.id}"><td>${tkn(f.id)} <span class="mut">x${f.units}</span></td><td class="up">${mtx(f.profit)}</td><td>${(f.roi * 100).toFixed(0)}%</td></tr>`).join('') || `<tr><td colspan="3" class="mut">${S.book && Object.keys(S.book).length ? 'No flips over 15% ROI right now' : 'Needs an order book (API or a full Midas scan)'}</td></tr>`}</tbody></table>
+    <table class="t"><thead><tr><th>Disenchant</th><th>Profit</th><th>ROI</th></tr></thead><tbody>${des.map(d => `<tr data-id="${d.id}"><td>${tkn(d.id)}</td><td class="up">${mtx(d.profit)}</td><td>${(d.roi * 100).toFixed(0)}%</td></tr>`).join('') || '<tr><td colspan="3" class="mut">Nothing worth disenchanting right now</td></tr>'}</tbody></table>
+    <table class="t"><thead><tr><th>Your book</th><th></th></tr></thead><tbody>
+      <tr data-fnl="PORT"><td>Portfolio value <span class="mut">(PORT)</span></td><td>${mtx(pv)} <span class="${cls(pd)}">${pd >= 0 ? '+' : ''}${mtx(pd)}</span></td></tr>
+      <tr data-fnl="PORT"><td>Your auctions undercut</td><td class="${under.length ? 'dn' : 'up'}">${under.length}</td></tr>
+      <tr data-fnl="ALRT"><td>Alerts triggered <span class="mut">(ALRT)</span></td><td class="${hits ? 'warn' : 'mut'}">${hits}</td></tr>
+      <tr data-fnl="RSTK"><td>Restock list <span class="mut">(RSTK)</span></td><td class="mut">open</td></tr></tbody></table>`;
+  // calendar
+  const cal = ecoDays(7).slice(0, 7).map(d => `<div class="calr${d.today ? ' on' : ''}"><b>${d.label}</b><span>${d.items.join(' &middot; ') || '<span class="mut">-</span>'}</span></div>`).join('');
+  h += `<div class="bgrid">
+    ${card('TOP STORIES <span class="mut">&middot; TOP &lt;GO&gt; for all</span>', newsItems().slice(0, 16).map(newsRow).join('') || '<div class="hint">Quiet market: nothing unusual since the last close.</div>')}
+    ${card('WHAT TO FARM TODAY <span class="mut">&middot; FARM &lt;GO&gt;</span>', farm)}
+    ${card('MAKE GOLD TODAY <span class="mut">&middot; CRFT FLIP DE</span>', gold)}
+    ${card('THIS WEEK <span class="mut">&middot; ECO &lt;GO&gt;</span>', cal, 'span3')}
+  </div><p class="hint">Type a function and press Enter: <code>TOP</code> news &middot; <code>FARM</code> &middot; <code>CRFT</code> &middot; <code>FLIP</code> &middot; <code>WEI</code> indices &middot; <code>MOV</code> movers &middot; <code>HL</code> every function. Type a line number (the amber numbers) to open that line.</p>`;
+  return h;
+}
+function pTop() {
+  const id = page.id, f = pageFilter.top || 'ALL';
+  let N = newsItems();
+  if (id) { const sec = MT.sector(id); N = N.filter(n => n.id === id || (sec && n.sec === sec && !n.id)); }
+  else if (f !== 'ALL') N = N.filter(n => n.sec === f);
+  const head = id ? `<div class="bar"><b>${tkn(id)}</b><span class="mut">News for this item and its sector.</span><button class="btn2" data-pf="ALL" data-fn="TOP">All news</button></div>` : chips('top', [['ALL', 'All'], ...MT.SECTORS.map(([k, l]) => [k, l])], 'ALL');
+  return head + `<div class="card">${N.slice(0, 200).map(newsRow).join('') || '<div class="hint">No headlines here since the last close.</div>'}</div><p class="hint">Headlines are generated from the market data each time it updates: big moves, new highs and lows, supply squeezes, unusual volume and sector moves.</p>`;
+}
+function pWei() {
+  const DOWN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  return `<table class="t"><thead><tr><th>Index</th><th class="l">Sector</th><th>Last</th><th>1D</th><th>5D</th><th>1M</th><th>Items</th><th>Adv</th><th>Dec</th><th class="l">Leader</th><th class="l">Laggard</th><th>Sells best</th><th class="l">30 days</th></tr></thead><tbody>${MT.SECTORS.filter(([k]) => IX[k]).map(([k, l]) => {
+    const mem = secIds(k).map(id => metrics[id]).filter(m => m && m.days >= 2).sort((a, b) => b.d1 - a.d1), dw = secDow(k), bd = dw ? dw.reduce((bi, v, i) => v != null && (bi < 0 || v > dw[bi]) ? i : bi, -1) : -1;
+    return `<tr data-sec="${k}"><td><b class="tk">${k}</b></td><td class="l">${esc(l)}</td><td>${IX[k].v.toFixed(2)}</td><td>${pct(IX[k].chg)}</td><td>${pctS(ixChg(k, 5))}</td><td>${pctS(ixChg(k, 29))}</td><td>${IX[k].n}</td><td class="up">${mem.filter(m => m.d1 > .005).length}</td><td class="dn">${mem.filter(m => m.d1 < -.005).length}</td>
+      <td class="l">${mem[0] ? `${esc(tickOf(mem[0].id))} ${pct(mem[0].d1)}` : '-'}</td><td class="l">${mem.length ? `${esc(tickOf(mem[mem.length - 1].id))} ${pct(mem[mem.length - 1].d1)}` : '-'}</td><td>${bd >= 0 ? DOWN[bd] : '<span class="mut">-</span>'}</td><td class="l"><canvas data-bix="${k}" style="width:120px;height:22px"></canvas></td></tr>`; }).join('')}</tbody></table>
+    <p class="hint">Chain-linked daily indices, base 100 thirty days ago. Click a line (or press a yellow sector key, F2-F9) for every item in the sector. "Sells best" = weekday with the highest prices vs average, from hourly data.</p>`;
+}
+function pMost() {
+  const all = Object.values(metrics).filter(MT.inU), A = activeRank(all), sm = soldMap();
+  return `<table class="t"><thead><tr><th>Item</th><th>Last</th><th>Chg</th><th>${A.label.includes('TRADED') ? 'Gold traded 24h' : 'Listed value'}</th><th>Sold 24h</th><th>Sold/d (7d)</th><th>Listed</th><th>Signal</th></tr></thead><tbody>${A.rows.slice(0, 100).map(m => { const [sg, sc] = MT.signal(m);
+    return `<tr data-id="${m.id}"><td>${tkn(m.id)}</td><td>${money(m.cur)}</td><td>${pct(m.d1)}</td><td class="gold">${mtx(A.val(m))}</td><td>${sm[m.id] ? sm[m.id].toLocaleString() : '<span class="mut">-</span>'}</td><td>${pdTxt(perDayOf(m.id))}</td><td>${m.qty.toLocaleString()}</td><td class="${sc}">${sg}</td></tr>`; }).join('')}</tbody></table>
+    <p class="hint">${A.label.includes('TRADED') ? 'Ranked by estimated gold traded in the last 24 hours (listings that disappeared before expiring).' : 'Ranked by listed value until there is a day of hourly sales data.'}</p>`;
+}
+function pMov() {
+  const f = pageFilter.mov || 'ALL', all = Object.values(metrics).filter(m => MT.inU(m) && (f === 'ALL' || MT.sector(m.id) === f));
+  const t = (title, rows) => card(title, `<table class="t"><thead><tr><th>Item</th><th>Last</th><th>1D</th><th>7D</th><th>Listed</th><th>Supply</th></tr></thead><tbody>${rows.map(m => `<tr data-id="${m.id}"><td>${tkn(m.id)}</td><td>${mtx(m.cur)}</td><td>${pct(m.d1)}</td><td>${pctS(chgN(m.id, 7))}</td><td>${m.qty.toLocaleString()}</td><td>${pct(m.supply, true)}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">None</td></tr>'}</tbody></table>`);
+  return chips('mov', [['ALL', 'All'], ...MT.SECTORS.filter(s => s[0] !== 'MIDAS')], 'ALL') + `<div class="g2">${t('TOP GAINERS', [...all].filter(m => m.d1 > 0).sort((a, b) => b.d1 - a.d1).slice(0, 40))}${t('TOP LOSERS', [...all].filter(m => m.d1 < 0).sort((a, b) => a.d1 - b.d1).slice(0, 40))}</div>`;
+}
+function pFarm() {
+  const sm = soldMap();
+  return `<div class="g2 wide">${['HERB', 'ORE', 'LEATH', 'CLOTH', 'ELEM', 'FISH', 'DROPS'].filter(k => IX[k]).map(k => { const prof = SEC_SRC[k] && M.profs[SEC_SRC[k]];
+    return card(`<span data-sec="${k}" style="cursor:pointer">${esc(secLabel(k).toUpperCase())}</span> ${box(IX[k].chg)}${prof ? ' <span class="up">&#10003; you have this profession</span>' : ''}`, `<table class="t"><thead><tr><th>Item</th><th>Last</th><th>1D</th><th>7D</th><th>Sold/d</th><th>Signal</th><th class="l">Where</th></tr></thead><tbody>${farmPicks(k, 10, sm).map(p => { const [sg, sc] = MT.signal(p.m);
+      return `<tr data-id="${p.m.id}"><td>${tkn(p.m.id)}</td><td>${money(p.m.cur)}</td><td>${pct(p.m.d1)}</td><td>${pctS(chgN(p.m.id, 7))}</td><td>${pdTxt(p.pd)}</td><td class="${sc}">${sg}</td><td class="l mut wrap">${esc(CAT[p.m.id][2] || '')}</td></tr>`; }).join('') || '<tr><td colspan="7" class="mut">Not enough data yet</td></tr>'}</tbody></table>`); }).join('')}</div>
+    <p class="hint">Ranked by price, trend, falling supply and how fast it sells (sold per day), so a pricey item nobody buys doesn't top the list. Sold/d is estimated from listings that disappear before expiring.</p>`;
+}
+// calendar days: weekly reset, your events, weekday buy/sell tendencies by sector
+function ecoDays(n) {
+  const DOWN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], out = [], t0 = new Date(); t0.setHours(0, 0, 0, 0);
+  const dws = MT.SECTORS.filter(s => s[0] !== 'MIDAS').map(([k]) => [k, secDow(k)]).filter(x => x[1]);
+  for (let i = 0; i < n; i++) {
+    const dt = new Date(t0); dt.setDate(t0.getDate() + i); const dd = Math.round((dt - new Date(2020, 0, 1)) / 864e5), w = dt.getDay(), items = [];
+    if (w === 2) items.push('<b class="warn">Weekly reset</b> (raid lockouts)');
+    events.filter(v => v.d === dd).forEach(v => items.push(`<b class="gold">${esc(v.label)}</b>`));
+    const sell = dws.filter(([, d]) => d[w] != null && d[w] >= .005).map(([k, d]) => `${k} +${(d[w] * 100).toFixed(1)}%`), buy = dws.filter(([, d]) => d[w] != null && d[w] <= -.005).map(([k, d]) => `${k} ${(d[w] * 100).toFixed(1)}%`);
+    if (sell.length) items.push(`<span class="up">sell</span> ${sell.join(', ')}`); if (buy.length) items.push(`<span class="dn">buy</span> ${buy.join(', ')}`);
+    out.push({ dt, today: i === 0, label: (i === 0 ? 'TODAY ' : '') + DOWN[w] + ' ' + dt.toLocaleDateString([], { month: 'short', day: 'numeric' }), items });
+  }
+  return out;
+}
+function pEco() {
+  const DOWN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], w = new Date().getDay();
+  const rows = MT.SECTORS.filter(s => s[0] !== 'MIDAS').map(([k, l]) => [k, l, secDow(k)]).filter(x => x[2]);
+  const ser = IX.MIDAS ? IX.MIDAS.ser : [], at = d => { let v = null; ser.forEach(p => { if (p[0] <= d) v = p[1]; }); return v; };
+  const past = events.map(v => { const a = at(v.d - 3), b = at(v.d + 3); return [v, a && b ? b / a - 1 : null]; }).sort((a, b) => b[0].d - a[0].d);
+  return `<div class="g2">${card('NEXT 14 DAYS', `<table class="t"><thead><tr><th>Day</th><th class="l">What's on</th></tr></thead><tbody>${ecoDays(14).map(d => `<tr${d.today ? ' class="kf2"' : ''}><td>${d.label}</td><td class="l wrap">${d.items.join(' &middot; ') || '<span class="mut">-</span>'}</td></tr>`).join('')}</tbody></table>`)}
+    ${card('WEEKDAY PATTERN BY SECTOR <span class="mut">&middot; price vs its weekly average</span>', rows.length ? `<table class="t"><thead><tr><th>Sector</th>${DOWN.map((d, i) => `<th${i === w ? ' class="on"' : ''}>${d}</th>`).join('')}</tr></thead><tbody>${rows.map(([k, l, d]) => { const mx = Math.max(...d.filter(v => v != null)), mn = Math.min(...d.filter(v => v != null));
+      return `<tr data-sec="${k}"><td>${esc(l)}</td>${d.map(v => `<td class="${v == null ? 'mut' : v === mx ? 'up' : v === mn ? 'dn' : ''}">${v == null ? '-' : (v > 0 ? '+' : '') + (v * 100).toFixed(1) + '%'}</td>`).join('')}</tr>`; }).join('')}</tbody></table><p class="hint">Green = the priciest day (sell), red = the cheapest (buy). Built from hourly auto-tracking; it sharpens every week.</p>` : '<div class="hint">Needs a few days of hourly auto-tracking.</div>')}</div>
+    ${card('YOUR EVENTS <span class="mut">&middot; add with EVENT Phase 3, or EVENT 2026-12-01 Reset</span>', `<table class="t"><thead><tr><th class="l">Date</th><th class="l">Event</th><th>Composite &plusmn;3 days</th></tr></thead><tbody>${past.map(([v, c]) => `<tr><td class="l">${MT.dayDate(v.d).toLocaleDateString()}</td><td class="l">${esc(v.label)}</td><td>${pctS(c)}</td></tr>`).join('') || '<tr><td colspan="3" class="mut">No events yet</td></tr>'}</tbody></table>`)}`;
+}
+function pMon() {
+  const names = Object.keys(wls.lists), cur = pageFilter.mon && wls.lists[pageFilter.mon] ? pageFilter.mon : wls.active, ids = (wls.lists[cur] || []).filter(id => metrics[id]);
+  return chips('mon', names.map(n => [n, esc(n)]), cur) + `<table class="t"><thead><tr><th>Item</th><th>Last</th><th>1D</th><th>7D</th><th>30D</th><th>Fair</th><th>vs fair</th><th>Listed</th><th>Sold/d</th><th>Low</th><th>High</th><th>Signal</th><th class="l">14 days</th></tr></thead><tbody>${ids.map(id => { const m = metrics[id], [sg, sc] = MT.signal(m);
+    return `<tr data-id="${id}"><td>${tkn(id)}</td><td>${money(m.cur)}</td><td>${pct(m.d1)}</td><td>${pctS(chgN(id, 7))}</td><td>${pctS(chgN(id, 30))}</td><td>${mtx(m.fair)}</td><td>${pct(m.vsFair)}</td><td>${m.qty.toLocaleString()}</td><td>${pdTxt(perDayOf(id))}</td><td>${mtx(m.lo)}</td><td>${mtx(m.hi)}</td><td class="${sc}">${sg}</td><td class="l"><canvas data-isp="${id}" style="width:110px;height:20px"></canvas></td></tr>`; }).join('') || '<tr><td colspan="13" class="mut">This watchlist is empty. Right-click any row and choose "Add to ' + esc(cur) + '".</td></tr>'}</tbody></table>
+    <p class="hint">Switch or create lists with <code>WL name</code> &lt;GO&gt;. Right-click any item anywhere to add it.</p>`;
+}
+function pHp() {
+  const id = page.id, m = metrics[id], it = S.items[id]; if (!m || !it) return '<div class="hint">No price data for this item.</div>';
+  ensureHist(id);
+  const per = pageFilter.hp || '3M', days = { '1M': 31, '3M': 92, '1Y': 366, ALL: 1e9 }[per];
+  const cs = it.candles.filter(c => c.d > S.last - days).slice().reverse();
+  return `<div class="bar"><b>${tkn(id)}</b> ${money(m.cur)} ${pct(m.d1)}<span class="sep"></span>${['1M', '3M', '1Y', 'ALL'].map(p => `<button class="chip ${per === p ? 'on' : ''}" data-pf="${p}">${p}</button>`).join('')}<span class="mut">${cs.length} days &middot; daily OHLC of the cheapest listing, market value = average of the cheapest 15% of units</span></div>
+    <table class="t"><thead><tr><th>Date</th><th>Open</th><th>High</th><th>Low</th><th>Close</th><th>Chg</th><th>Market value</th><th>Listed</th><th>Sold (est.)</th></tr></thead><tbody>${cs.map((c, i) => { const p = cs[i + 1];
+    return `<tr><td>${MT.dayDate(c.d).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: '2-digit' })}</td><td>${mtx(c.o)}</td><td>${mtx(c.h)}</td><td>${mtx(c.l)}</td><td><b>${mtx(c.c)}</b></td><td>${p && p.c ? pct(c.c / p.c - 1) : '<span class="mut">-</span>'}</td><td>${c.mv ? mtx(c.mv) : '<span class="mut">-</span>'}</td><td>${c.q ? c.q.toLocaleString() : '-'}</td><td>${c.sold != null ? c.sold.toLocaleString() : '<span class="mut">-</span>'}</td></tr>`; }).join('')}</tbody></table>`;
+}
+function pSect() {
+  const k = page.sec, sm = soldMap(), x = IX[k]; if (!x) return '<div class="hint">No data for this sector yet.</div>';
+  const mem = secIds(k).map(id => metrics[id]).filter(Boolean).sort((a, b) => b.cur * b.qty - a.cur * a.qty);
+  return `<div class="bar"><b class="tk" style="font-size:16px">${k}</b><span>${esc(secLabel(k))} index</span><b style="font-size:16px">${x.v.toFixed(2)}</b>${box(x.chg)}<span class="mut">5D ${pctS(ixChg(k, 5))} &middot; 1M ${pctS(ixChg(k, 29))} &middot; ${x.n} items</span></div>
+    <div class="sectchart"><canvas data-bix="${k}"></canvas></div>
+    <table class="t"><thead><tr><th>Item</th><th>Last</th><th>1D</th><th>7D</th><th>30D</th><th>Listed</th><th>Supply</th><th>Sold/d</th><th>Signal</th><th class="l">Where</th></tr></thead><tbody>${mem.map(m => { const [sg, sc] = MT.signal(m);
+    return `<tr data-id="${m.id}"><td>${tkn(m.id)}</td><td>${money(m.cur)}</td><td>${pct(m.d1)}</td><td>${pctS(chgN(m.id, 7))}</td><td>${pctS(chgN(m.id, 30))}</td><td>${m.qty.toLocaleString()}</td><td>${pct(m.supply, true)}</td><td>${pdTxt(perDayOf(m.id, sm))}</td><td class="${sc}">${sg}</td><td class="l mut wrap">${esc((CAT[m.id] || [])[2] || '')}</td></tr>`; }).join('')}</tbody></table>`;
+}
+function mdLite(t) {   // release notes: headings, bullets, bold, code
+  return esc(t || '').split(/\r?\n/).map(l => {
+    l = l.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`(.+?)`/g, '<code>$1</code>').replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    if (/^#{1,4} /.test(l)) return `<h4 class="mdh">${l.replace(/^#+ /, '')}</h4>`;
+    if (/^\s*[-*] /.test(l)) return `<div class="mdli">&bull; ${l.replace(/^\s*[-*] /, '')}</div>`;
+    if (/^-{3,}$/.test(l.trim())) return '<hr>';
+    return l.trim() ? `<p>${l}</p>` : '';
+  }).join('');
+}
+function pUpd() {
+  const v = MYVER(), u = updInfo; if (v) store.set('seenVer', v);
+  const n = updNewer();
+  return `<div class="g2">${card('VERSION', `<div class="ks"><span>Installed</span><b>${v ? 'v' + esc(v) : '<span class="mut">unknown</span>'}</b><span>Latest release</span><b>${u ? 'v' + esc(u.latest) + (u.published ? ' <span class="mut">(' + new Date(u.published).toLocaleDateString() + ')</span>' : '') : '<span class="mut">not checked yet</span>'}</b><span>Status</span><b>${n ? '<span class="warn">Update available</span>' : u ? '<span class="up">Up to date</span>' : '-'}</b><span>Last checked</span><b>${u && u.checked ? ago(u.checked) : '-'}</b></div>
+    <div class="bar">${n && u.zip ? `<a class="btn" href="${esc(u.zip)}" target="_blank" rel="noopener">Download v${esc(u.latest)}</a>` : ''}${u && u.url ? `<a class="btn2" href="${esc(u.url)}" target="_blank" rel="noopener">Release page &#8599;</a>` : ''}<button class="btn2" data-upd="check">Check now</button></div>
+    ${n ? '<p class="hint">To update: download the zip, unzip it, and double-click <b>Install.bat</b>. Your API key, history and settings are kept. This window reloads by itself when the new version is installed.</p>' : '<p class="hint">Checked against GitHub every 6 hours. When a new version is pushed, an <b class="warn">&#9650; UPDATE</b> tag shows in the top bar, the tray icon pops a notice, and the daily brief says so.</p>'}`)}
+    ${card(u ? `WHAT'S NEW IN v${esc(u.latest)}` : "WHAT'S NEW", u && u.notes ? `<div class="md">${mdLite(u.notes)}</div>` : '<div class="hint">Release notes appear here after the first update check.</div>')}</div>`;
+}
+function pFns() {
+  const ex = { DES: 'RUNE DES', GP: 'RUNE GP', GIP: 'RUNE GIP', HP: 'RUNE HP', BOOK: 'RUNE BOOK', TKT: 'RUNE TKT', TS: 'RUNE TS', N: 'RUNE N', G: 'RUNE G', ALRT: 'RUNE ALRT' };
+  const grp = ['Market', 'Item', 'Trading', 'Tools'];
+  return `<div class="g2">${grp.map(g => card(g.toUpperCase() + (g === 'Item' ? ' <span class="mut">&middot; type the ticker first, e.g. RUNE GP</span>' : ''), `<table class="t"><tbody>${Object.entries(FN).filter(([, f]) => f[1] === g).map(([k, f]) => `<tr data-fnl="${k}"><td><b class="fcd">${k}</b></td><td class="l">${esc(f[0])}</td><td class="mut">${esc(ex[k] || k)} &lt;GO&gt;</td></tr>`).join('')}</tbody></table>`)).join('')}
+    ${card('SECTOR KEYS <span class="mut">&middot; F2-F9</span>', `<table class="t"><tbody>${SECKEYS.map(([k, f]) => `<tr data-sec="${k}"><td><b class="skey">${k}</b></td><td class="l">${esc(secLabel(k))}</td><td class="mut">${f}</td></tr>`).join('')}</tbody></table>`)}</div>`;
+}
+
+// ---------------------------------------------------------------- updates: tell the user when a new version is pushed
+const BOOT_VER = window.MT_VERSION || null;
+const MYVER = () => window.MT_VERSION || ((window.MIDAS_STATUS || {}).lastRun || {}).version || null;
+let updInfo = store.get('upd', null);
+const vcmp = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0 ? 1 : -1; } return 0; };
+const updNewer = () => !!(updInfo && updInfo.latest && MYVER() && vcmp(updInfo.latest, MYVER()) > 0);
+const justUpdated = () => { const v = MYVER(), s = store.get('seenVer', null); if (v && !s) { store.set('seenVer', v); return false; } return !!(v && s && vcmp(v, s) > 0); };
+async function checkUpdate(force) {
+  const L = window.MIDAS_UPDATE;   // written by the tray app (no browser network needed)
+  if (L && L.latest && (!updInfo || (L.checked || 0) > (updInfo.checked || 0))) { updInfo = L; store.set('upd', updInfo); }
+  if (force || !updInfo || Date.now() / 1000 - (updInfo.checked || 0) > 6 * 3600) {
+    try {
+      const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json(), z = (j.assets || []).find(a => /\.zip$/i.test(a.name));
+      updInfo = { latest: String(j.tag_name || '').replace(/^v/i, ''), url: j.html_url, zip: z ? z.browser_download_url : j.html_url, notes: j.body || '', published: j.published_at, checked: Math.floor(Date.now() / 1000) };
+      store.set('upd', updInfo);
+      if (force) flash(updNewer() ? 'Update available: v' + updInfo.latest : 'Up to date (v' + (MYVER() || '?') + ')');
+    } catch (e) { if (force) flash('Could not reach GitHub to check for updates'); }
+  }
+  renderUpd(); if (view === 'page' && (page.k === 'upd' || page.k === 'brief')) { renderPage(); numberLines(); }
+}
+function renderUpd() {
+  const p = $('#updpill'); if (!p) return;
+  if (updNewer()) { p.style.display = ''; p.innerHTML = `&#9650; UPDATE v${esc(updInfo.latest)}`; p.title = `Version ${updInfo.latest} was released - click for what's new and the download`; }
+  else if (justUpdated()) { p.style.display = ''; p.innerHTML = `&#10003; NEW v${esc(MYVER())}`; p.title = "You just updated - click to see what's new"; }
+  else p.style.display = 'none';
+  const v = $('#ver'); if (v) v.textContent = MYVER() ? 'v' + MYVER() : '';
 }
 
 // ---------------------------------------------------------------- charts workspace (2x2, linked to search)
@@ -889,7 +1249,7 @@ document.addEventListener('click', e => {
     keys = [[label, at === 0 ? (keys[0][1] === 'desc' ? 'asc' : 'desc') : first]];   // click the primary column again to flip it
   }
   tsorts[key] = keys.slice(0, 3); store.set('tsorts', tsorts);
-  sortTable(table);
+  sortTable(table); numberLines();
   e.preventDefault();
 });
 document.addEventListener('mousedown', e => { if (e.shiftKey && e.target.closest('table.t thead th')) e.preventDefault(); });   // no text selection on Shift+click
@@ -987,9 +1347,17 @@ let qi = -1;
 function search(q) {
   const box2 = $('#qres'); q = q.trim().toLowerCase(); qi = -1;
   if (!q) { box2.style.display = 'none'; return; }
+  const fnRow = (code, d, id) => `<div class="fnr" data-fnx="${code}"${id != null ? ` data-fid="${id}"` : ''}><span class="fcd">${code}</span><span>${esc(d)}</span><span class="mut">${id != null ? esc(tickOf(id)) + ' ' : ''}&lt;GO&gt;</span><span></span></div>`;
+  if (/^\d{1,3}$/.test(q)) { const e = LINES[+q - 1]; box2.innerHTML = e ? `<div class="mut" style="display:block">Line ${+q} &lt;GO&gt;: ${esc((e.innerText || '').replace(/\s+/g, ' ').slice(0, 70))}</div>` : `<div class="mut" style="display:block">No line ${+q} on this screen</div>`; box2.style.display = 'block'; return; }
+  const sp = q.match(/^(.+?)\s+(\S*)$/), tid = sp ? findItem(sp[1]) : null;
+  if (tid) {   // "rune g" -> item functions for RUNE
+    const P = sp[2].toUpperCase(), F = Object.entries(FN).filter(([k, f]) => (f[2] || ['TS', 'N', 'ALRT', 'G'].includes(k)) && k.startsWith(P));
+    if (F.length) { box2.innerHTML = F.map(([k, f]) => fnRow(k, f[0], tid)).join(''); box2.style.display = 'block'; return; }
+  }
+  const U = q.toUpperCase(), fh = [...MT.SECTORS.filter(s => s[0].startsWith(U)).map(s => [s[0], secLabel(s[0]) + ' sector']), ...Object.entries(FN).filter(([k, f]) => k.startsWith(U) || (q.length >= 3 && f[0].toLowerCase().includes(q))).map(([k, f]) => [k, f[0]])].slice(0, 6);
   const hits = Object.values(metrics).map(m => { const t = tickOf(m.id).toLowerCase(), n = nameOf(m.id).toLowerCase(); const s = t === q ? 3 : t.startsWith(q) ? 2 : n.includes(q) ? 1 : 0; return [s, m]; })
     .filter(x => x[0]).sort((a, b) => b[0] - a[0] || b[1].cur * b[1].qty - a[1].cur * a[1].qty).slice(0, 14).map(x => x[1]);
-  box2.innerHTML = hits.map(m => `<div data-id="${m.id}"><span class="tk">${esc(tickOf(m.id))}</span><span>${esc(nameOf(m.id))}</span><span>${mtx(m.cur)}</span>${box(m.d1)}</div>`).join('') || '<div class="mut">No match</div>';
+  box2.innerHTML = fh.map(([k, d]) => fnRow(k, d)).join('') + hits.map(m => `<div data-id="${m.id}"><span class="tk">${esc(tickOf(m.id))}</span><span>${esc(nameOf(m.id))}</span><span>${mtx(m.cur)}</span>${box(m.d1)}</div>`).join('') || '<div class="mut">No match</div>';
   box2.style.display = 'block';
 }
 function findItem(q) {
@@ -999,11 +1367,12 @@ function findItem(q) {
 }
 
 // ---------------------------------------------------------------- events
-function select(id) { id = +id; if (!metrics[id]) return; sel = id; $('#qres').style.display = 'none';
-  if (view === 'charts') { slots[activeSlot] = id; store.set('slots', slots); renderCharts(); return; }
-  if (view !== 'trade') { view = 'trade'; store.set('view', view); renderAll(); return; } renderWL(); renderQuote(); if (['alert'].includes(bottomTab)) renderBottom(); }
+function select(id) { id = +id; if (!metrics[id]) return; $('#qres').style.display = 'none';
+  if (view === 'charts') { sel = id; slots[activeSlot] = id; store.set('slots', slots); renderCharts(); return; }
+  if (view !== 'trade' || full) { openItem(id, 'DES'); return; }
+  sel = id; renderWL(); renderQuote(); renderFhead(); if (['alert'].includes(bottomTab)) renderBottom(); }
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-fk],[data-cmd],[data-slot],[data-stf],[data-open],[data-wlact],[data-pre],[data-cm],[data-cp],[data-view],[data-rt],[data-star],[data-id],[data-src],[data-fs],[data-tf],[data-ct],[data-ov],[data-lt],[data-bt],[data-sort],[data-act],[data-delalert],[data-delpalert],[data-delevent],[data-rsd],[data-rp],[data-cma],[data-delimp]');
+  const t = e.target.closest('[data-fnx],[data-fn],[data-sec],[data-fnl],[data-full],[data-pf],[data-upd],[data-cmd],[data-slot],[data-stf],[data-open],[data-wlact],[data-pre],[data-cm],[data-cp],[data-view],[data-rt],[data-star],[data-id],[data-src],[data-fs],[data-tf],[data-ct],[data-ov],[data-lt],[data-bt],[data-sort],[data-act],[data-delalert],[data-delpalert],[data-delevent],[data-rsd],[data-rp],[data-cma],[data-delimp]');
   if (!e.target.closest('#univw')) $('#univ').classList.remove('show');
   if (!e.target.closest('#cmenu')) hideMenu();
   const ktr = e.target.closest('table.t tbody tr[data-id]'); if (ktr) setKf(ktr, true); else if (e.target.closest('#wl')) setKf(null);   // watchlist clicks give the arrows back to the watchlist
@@ -1012,17 +1381,24 @@ document.addEventListener('click', e => {
   const ds = t.dataset;
   if (ds.cma) { menuAct(ds.cma, +ds.cid); hideMenu(); return; }
   if (ds.delimp) { removeImport(ds.delimp); return; }
-  if (ds.fk) { const f = FK.find(x => x[0] === ds.fk); if (f) f[3](); return; }
+  if (ds.fnx) { $('#q').value = ''; $('#qres').style.display = 'none'; runFn(ds.fnx, ds.fid ? +ds.fid : undefined); return; }
+  if (ds.fn) { runFn(ds.fn, ds.fid != null ? +ds.fid : undefined); return; }
+  if (ds.sec && !ds.id) { runFn(ds.sec); return; }
+  if (ds.fnl) { runFn(ds.fnl); return; }
+  if (ds.full != null) { pushHist(); full = !full; renderAll(); return; }
+  if (ds.pf != null) { pageFilter[page.k] = ds.pf; renderPage(); numberLines(); return; }
+  if (ds.upd === 'check') { checkUpdate(true); return; }
+  if (ds.act === 'back') { back(); return; }
+  if (ds.act === 'export') { exportCsv(); return; }
   if (ds.cmd) { runCommand(ds.cmd); return; }
   if (ds.stf) { const [i, v] = ds.stf.split(':'); slotTf[+i] = v; activeSlot = +i; store.set('slotTf', slotTf); renderCharts(); return; }
-  if (ds.open) { sel = +ds.open; go('trade'); return; }
+  if (ds.open) { openItem(+ds.open, 'GP'); return; }
   if (ds.slot != null && !ds.id) { activeSlot = +ds.slot; document.querySelectorAll('.cslot').forEach((c, i) => c.classList.toggle('on', i === activeSlot)); sel = slots[activeSlot]; return; }
   if (ds.wlact === 'new') { const n = prompt0('New watchlist name'); return; }
   if (ds.wlact === 'del') { if (wls.active === 'Midas watch') return; if (Object.keys(wls.lists).length < 2) { flash('Keep at least one watchlist'); return; } delete wls.lists[wls.active]; wls.active = Object.keys(wls.lists)[0]; saveWls(); renderWL(); return; }
   if (ds.pre) { preset = ds.pre; store.set('preset', preset); renderBottom(); return; }
-  if (ds.view) { view = ds.view; store.set('view', view); renderAll(); return; }
   if (ds.rt) { rtab = ds.rt; store.set('rtab', rtab); renderRight(); return; }
-  if (ds.id && ds.go) { view = 'trade'; store.set('view', view); sel = +ds.id; renderAll(); return; }
+  if (ds.id && ds.go) { openItem(+ds.id, 'DES'); return; }
   if (ds.star) { const id = +ds.star, L = wls.lists[wls.active], k = L.indexOf(id); if (k >= 0) L.splice(k, 1); else L.push(id); saveWls(); renderWL(); if (view === 'trade') renderQuote(); flash((k >= 0 ? 'Removed from ' : 'Added to ') + wls.active); return; }
   if (ds.src) { srcOn[ds.src] = !srcOn[ds.src]; store.set('src', srcOn); renderBottom(); return; }
   if (ds.fs) { farmSort = ds.fs; store.set('farmSort', farmSort); renderBottom(); return; }
@@ -1030,7 +1406,7 @@ document.addEventListener('click', e => {
   if (ds.ct) { ctype = ds.ct; store.set('ctype', ctype); renderQuote(); return; }
   if (ds.ov) { ov[ds.ov] = !ov[ds.ov]; store.set('ov', ov); renderQuote(); return; }
   if (ds.lt) { leftTab = ds.lt; document.querySelectorAll('[data-lt]').forEach(b => b.classList.toggle('on', b === t)); renderWL(); return; }
-  if (ds.bt) { bottomTab = ds.bt; if (view !== 'trade') { view = 'trade'; store.set('view', view); renderAll(); } else renderBottom(); return; }
+  if (ds.bt) { bottomTab = ds.bt; if (view !== 'trade') fullTab(ds.bt); else renderBottom(); return; }
   if (ds.sort) { const [tab, key] = ds.sort.split(':'); sorts[tab] = key; store.set('sorts', sorts); renderBottom(); return; }
   if (ds.delalert != null) { alerts.splice(+ds.delalert, 1); store.set('alerts', alerts); checkAlerts(); renderBottom(); renderQuote(); return; }
   if (ds.act === 'alert') { bottomTab = 'alert'; renderBottom(); $('#ap') && $('#ap').focus(); return; }
@@ -1064,19 +1440,24 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => { if (e.target.id === 'tc') calcTicket(); if (e.target.id === 'cknown') { craftKnown = e.target.checked; store.set('craftKnown', craftKnown); renderBottom(); } });
 document.addEventListener('keydown', e => {
-  const q = $('#q');
+  const q = $('#q'), inField = ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName);
+  if (e.key === 'F1') { e.preventDefault(); showHelp(); return; }
+  const sk = SECKEYS.find(x => x[1] === e.key); if (sk) { e.preventDefault(); runFn(sk[0]); return; }
   if (e.key === 'Escape') { $('#help').classList.remove('show'); $('#univ').classList.remove('show'); if (document.activeElement && document.activeElement.closest('#univ')) document.activeElement.blur(); }
-  if (e.key === '/' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); q.focus(); q.select(); return; }
-  if (/^[0-9]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) { const f = FK.find(x => x[0] === e.key); if (f) { e.preventDefault(); f[3](); } return; }
-  if (e.key === '?' && document.activeElement.tagName !== 'INPUT') { showHelp(); return; }
+  if (e.key === '/' && !inField) { e.preventDefault(); q.focus(); q.select(); return; }
+  if (e.key === '?' && !inField) { showHelp(); return; }
+  if (e.key === 'Backspace' && !inField) { e.preventDefault(); back(); return; }
+  // Bloomberg style: just start typing anywhere - letters and numbers go into the command line
+  if (!inField && e.key.length === 1 && /[A-Za-z0-9]/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey && !$('#cmenu').classList.contains('show')) { $('#help').classList.remove('show'); q.focus(); return; }
   if (document.activeElement === q) {
-    const items = [...document.querySelectorAll('#qres div[data-id]')];
+    const items = [...document.querySelectorAll('#qres div[data-id], #qres div[data-fnx]')];
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); qi = Math.max(0, Math.min(items.length - 1, qi + (e.key === 'ArrowDown' ? 1 : -1))); items.forEach((d, i) => d.classList.toggle('on', i === qi)); }
     if (e.key === 'Enter') {
-      if (qi >= 0 && items[qi]) select(items[qi].dataset.id); else runCommand(q.value);
-      q.value = ''; q.blur(); $('#qres').style.display = 'none';
+      const v = q.value; q.value = ''; q.blur(); $('#qres').style.display = 'none';
+      const it = qi >= 0 && items[qi];
+      if (it && it.dataset.fnx) runFn(it.dataset.fnx, it.dataset.fid ? +it.dataset.fid : undefined); else if (it) runFn('DES', +it.dataset.id); else runCommand(v);
     }
-    if (e.key === 'Escape') { $('#qres').style.display = 'none'; q.blur(); }
+    if (e.key === 'Escape') { $('#qres').style.display = 'none'; if (q.value) q.value = ''; else q.blur(); }
     return;
   }
   if (e.target.id === 'cmp' && e.key === 'Enter') { const id = findItem(e.target.value); if (id) { cmpId = +id; renderQuote(); } else flash('No match for ' + e.target.value); return; }
@@ -1090,10 +1471,15 @@ document.addEventListener('keydown', e => {
   if (navOk() && ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', 'Enter', 'Escape'].includes(e.key)) {
     const rows = [...navTable.tBodies[0].rows].filter(r => r.dataset.id && r.offsetParent), i = rows.findIndex(r => r.classList.contains('kf'));
     if (e.key === 'Escape') { setKf(null); return; }
-    if (e.key === 'Enter') { e.preventDefault(); if (navId != null) { if (view !== 'trade') { sel = navId; go('trade'); } else select(navId); } return; }
+    if (e.key === 'Enter') { e.preventDefault(); if (navId != null) select(navId); return; }
     const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10, Home: -1e9, End: 1e9 }[e.key];
     const j = Math.max(0, Math.min(rows.length - 1, (i < 0 ? 0 : i + step))); e.preventDefault();
-    if (rows[j]) { setKf(rows[j]); if (view === 'trade' && metrics[navId]) { sel = navId; renderWL(); renderQuote(); } }
+    if (rows[j]) { setKf(rows[j]); if (view === 'trade' && !full && metrics[navId]) { sel = navId; renderWL(); renderQuote(); } }
+    return;
+  }
+  if ((e.key === 'PageDown' || e.key === 'PageUp') && !e.ctrlKey) {   // page forward / back through the screen
+    const r = view === 'trade' && !full ? $('#bbody') : view === 'trade' ? $('#bbody') : view === 'page' ? $('#page') : view === 'markets' ? $('#markets') : null;
+    if (r) { e.preventDefault(); r.scrollBy({ top: (e.key === 'PageDown' ? 1 : -1) * r.clientHeight * 0.9 }); }
     return;
   }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -1101,6 +1487,7 @@ document.addEventListener('keydown', e => {
     const n = ids[Math.max(0, Math.min(ids.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]; if (n) { e.preventDefault(); select(n); }
   }
 });
+renderFkeys();
 $('#scope').addEventListener('change', e => selectScope(e.target.value));
 $('#univbtn').addEventListener('click', e => { e.stopPropagation(); toggleUniv(); });
 document.addEventListener('change', e => {
@@ -1110,7 +1497,7 @@ document.addEventListener('change', e => {
 document.addEventListener('input', e => {
   if (['u_p', 'u_q', 'u_d'].includes(e.target.id)) {
     MT.universe.minPrice = +$('#u_p').value || 0; MT.universe.minListed = +$('#u_q').value || 0; MT.universe.minDays = Math.max(1, +$('#u_d').value || 1);
-    store.set('univ', MT.universe); univCount(); if (view === 'markets') renderMarkets(); else if (view === 'trade') { renderWL(); renderBottom(); }
+    store.set('univ', MT.universe); univCount(); newsCache = null; if (view === 'markets' || view === 'page') renderAll(); else if (view === 'trade') { if (!full) renderWL(); renderBottom(); }
   }
 });
 // new watchlist: inline name box (browser prompt() is blocked in some app windows)
@@ -1125,6 +1512,7 @@ setInterval(() => { if (S) renderFeed(); }, 30000);
 $('#chart').addEventListener('mousemove', chartMove);
 $('#chart').addEventListener('mouseleave', () => drawChart());
 $('#loadbtn').addEventListener('click', () => $('#file').click());
+$('#gobtn').addEventListener('click', () => { const q = $('#q'), v = q.value; q.value = ''; $('#qres').style.display = 'none'; if (v.trim()) runCommand(v); else q.focus(); });
 $('#file').addEventListener('change', e => readFiles(e.target.files));
 window.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drag'); });
 window.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
@@ -1213,8 +1601,16 @@ if (location.protocol === 'file:') {
     s.onerror = () => s.remove(); document.body.appendChild(s);
   };
   setInterval(() => { reload('data.js', 'MIDAS_RAW', loadRaw); reload('api_data.js', 'MIDAS_API', () => {}); }, 30000);
-  setInterval(() => { const s2 = document.createElement('script'); s2.src = 'status.js?t=' + Date.now(); s2.onload = () => { s2.remove(); renderErrPill(); if (bottomTab === 'logs' && view === 'trade') renderBottom(); }; s2.onerror = () => s2.remove(); document.body.appendChild(s2); }, 60000);
+  const poll = (src, after) => { const s3 = document.createElement('script'); s3.src = src + '?t=' + Date.now(); s3.onload = () => { s3.remove(); after(); }; s3.onerror = () => s3.remove(); document.body.appendChild(s3); };
+  poll('update.js', () => checkUpdate(false));
+  setInterval(() => {
+    poll('update.js', () => checkUpdate(false));
+    // a new version was installed while this window was open: reload into it
+    poll('version.js', () => { if (BOOT_VER && window.MT_VERSION && window.MT_VERSION !== BOOT_VER) { flash('Midas Terminal updated to v' + window.MT_VERSION + ' - reloading'); setTimeout(() => location.reload(), 1500); } });
+  }, 60000);
+  setInterval(() => { const s2 = document.createElement('script'); s2.src = 'status.js?t=' + Date.now(); s2.onload = () => { s2.remove(); renderErrPill(); if (bottomTab === 'logs' && view === 'trade') renderBottom(); if (view === 'page' && page.k === 'upd') renderPage(); }; s2.onerror = () => s2.remove(); document.body.appendChild(s2); }, 60000);
 }
+setTimeout(() => checkUpdate(false), 1500); setInterval(() => checkUpdate(false), 3600 * 1000);
 window.MTUI = { select, rebuild };
-window.MT_DEBUG = () => ({ S, metrics, wls, palerts, events, sel, checkAlerts, renderBottom });   // for testing / troubleshooting from the dev console
+window.MT_DEBUG = () => ({ S, metrics, wls, palerts, events, sel, checkAlerts, renderBottom, runCommand, view, page, full, LINES, newsItems, updInfo });   // for testing / troubleshooting from the dev console
 })();

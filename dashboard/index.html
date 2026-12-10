@@ -132,31 +132,70 @@ body.drag::after{content:"Drop Midas.lua / MidasFarm.lua";position:fixed;inset:1
 .wlbar{display:flex;gap:4px;padding:5px 8px;border-bottom:1px solid var(--ln);align-items:center}.wlbar select{flex:1}
 .wall{color:var(--warn);font-size:10px;font-weight:700;margin-left:4px}
 .presets{display:flex;gap:4px;flex-wrap:wrap}
-/* Bloomberg amber theme */
-:root[data-theme=bbg]{--bg:#000;--p:#000;--p2:#0b0b0b;--p3:#1a1406;--ln:#2b2410;--grid:#1b160a;--tx:#ffb000;--mut:#b88a2e;--dim:#7a5c1e;--gold:#ffd24a}
-:root[data-theme=bbg] body{font-family:ui-monospace,Consolas,"Lucida Console",monospace}
-:root[data-theme=bbg] .tk{color:#fff}
+/* ---- Bloomberg-style shell: command line, keys, function header, numbered lines, pages, news ticker ---- */
+#sw{display:flex;align-items:center;max-width:560px}#q{flex:1}
+.gokey,.akey{background:#16843a;color:#fff;font-weight:800;padding:4px 10px;border-radius:3px;letter-spacing:.04em;font-size:11.5px}.gokey{margin-left:4px}.gokey:hover,.akey:hover{background:#1ea84b}
+#fkeys .skey,b.skey{background:#e6c200;color:#000;font-weight:800;padding:3px 7px;border-radius:2px;font-size:11px;letter-spacing:.03em}#fkeys .skey:hover{background:#ffd900;color:#000}
+#fkeys button[data-fn]{font:600 11.5px/1 ui-monospace,Consolas,monospace;color:var(--gold);padding:5px 6px;border-radius:2px}#fkeys button[data-fn].on{background:var(--gold);color:#000;box-shadow:none}
+#fkeys select{padding:3px 5px;max-width:230px}.fsep{width:1px;height:16px;background:var(--ln);margin:0 4px;flex:none}
+#fhead{display:flex;align-items:center;gap:10px;padding:3px 8px;background:var(--p);border-bottom:1px solid var(--ln);min-height:28px}
+.fcode{background:var(--gold);color:#000;font:800 13px/1.4 ui-monospace,Consolas,monospace;padding:1px 8px;letter-spacing:.06em}.ftitle{font-weight:600}.fsec b{color:#fff;margin-right:4px}#fhead .sp{flex:1}
+.fact{display:flex;gap:2px}.fact button{background:#7d0b12;color:#fff;padding:3px 9px;font-size:11.5px;font-weight:600}.fact button:hover{background:#a8131e}
+[data-ln]::before{content:attr(data-ln) ")";color:var(--gold);display:inline-block;min-width:2.6em;padding-right:.5em;text-align:right;font:600 11px ui-monospace,Consolas,monospace}
+#page{flex:1;overflow:auto;padding:8px 10px;background:var(--bg);min-height:0}
+main#trade.full{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}main.full #left,main.full #center,main.full #right{display:none}main.full #bottom{grid-row:1}
+.bhead{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px;padding:2px 2px 8px;border-bottom:1px solid var(--ln);margin-bottom:8px}
+.btitle{font-size:18px;font-weight:800;color:var(--gold);letter-spacing:.1em;margin-right:14px}.bdate{font-weight:600}
+.ubar{background:#3a2a07;border:1px solid var(--gold);color:#ffe3a3;padding:6px 10px;margin-bottom:8px;cursor:pointer}.ubar b{color:#fff}
+.bind{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:3px;margin-bottom:8px}
+.bix{background:var(--p);border:1px solid var(--ln);padding:6px 9px;display:flex;flex-direction:column;gap:2px;cursor:pointer;min-width:0;font-size:11px}.bix:hover{background:var(--p2)}.bix small{color:var(--mut);letter-spacing:.08em;font-size:10.5px;font-weight:700}.bix b{font-size:16px}.bix canvas{width:100%;height:24px}.bix.wide{grid-column:span 2;cursor:default}.bix .chgbox{align-self:flex-start}
+.bgrid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1.2fr) minmax(0,.95fr);gap:8px;align-items:start}.span3{grid-column:1/-1}
+.bsec .sh td{background:var(--p2);text-align:left;padding-top:6px}.bpick{padding:6px 10px;border-bottom:1px solid var(--ln);color:var(--gold);font-weight:700}
+.calr{display:grid;grid-template-columns:150px 1fr;gap:8px;padding:4px 10px;border-bottom:1px solid var(--grid)}.calr.on{background:var(--p3)}.kf2 td{background:var(--p3)}
+.g2.wide{grid-template-columns:repeat(auto-fit,minmax(680px,1fr))}.g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));gap:8px;align-items:start;margin-bottom:8px}
+.card{overflow-x:auto}#sw{min-width:300px;flex:1}.bgrid .t td,.bgrid .t th{padding:3px 6px}.bgrid .t td:first-child{max-width:240px;overflow:hidden;text-overflow:ellipsis}
+.ntime{color:var(--dim);font:11px ui-monospace,Consolas,monospace;margin-right:6px}.wrap{white-space:normal!important;min-width:150px}
+.sectchart{height:120px;position:relative;border:1px solid var(--ln);margin-bottom:8px}.sectchart canvas{position:absolute;inset:0;width:100%;height:100%}
+#newsbar{display:flex;align-items:center;height:24px;background:var(--p);border-top:1px solid var(--ln);overflow:hidden;font-size:12px;flex:none}
+.nbl{background:#7d0b12;color:#fff;padding:0 9px;height:100%;display:flex;align-items:center;flex:none;letter-spacing:.06em;font-size:11px}
+.nbt{flex:1;overflow:hidden;white-space:nowrap}.nbm{display:inline-block;white-space:nowrap;padding-left:12px;animation:nbscroll linear infinite}.nbm:hover{animation-play-state:paused}
+.nbm>span{cursor:pointer}.nbm>span:hover{text-decoration:underline}.nbm i{color:var(--dim);font-style:normal;margin:0 14px}
+@keyframes nbscroll{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+#qres .fnr{grid-template-columns:52px 1fr auto 0}.fcd{color:var(--gold);font-weight:700;font-family:ui-monospace,Consolas,monospace}
+.pill.upd{border-color:var(--gold);color:var(--gold);cursor:pointer;font-weight:700;animation:updp 2s ease-in-out infinite}@keyframes updp{50%{background:#3a2a07}}
+.md p{margin:4px 10px}.md .mdli{padding:2px 10px 2px 18px}.mdh{margin:10px 10px 2px;color:var(--gold)}.md hr{border:0;border-top:1px solid var(--ln)}.md code{color:var(--gold)}
+#feed span{max-width:420px;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:1500px){.logo b{display:none}#feed span{max-width:240px}#fkeys button[data-fn]{padding:5px 4px;font-size:11px}#fkeys .skey{padding:3px 5px}.fsep{margin:0 2px}}
+@media (max-width:1250px){.bgrid{grid-template-columns:1fr 1fr}.g2{grid-template-columns:1fr}}
+/* Bloomberg amber theme (default) */
+:root[data-theme=bbg]{--bg:#000;--p:#000;--p2:#141414;--p3:#08295a;--ln:#333;--grid:#1d1d1d;--tx:#f0f0f0;--mut:#ff9e1f;--dim:#8f6422;--gold:#ffb000;--up:#2fe36f;--dn:#ff4545;--upa:rgba(47,227,111,.2);--dna:rgba(255,69,69,.22);--info:#4db8ff;--warn:#ffd23f}
+:root[data-theme=bbg] body{font-family:Consolas,"Lucida Console",ui-monospace,monospace;font-size:12.5px}
+:root[data-theme=bbg] .tk{color:#fff}:root[data-theme=bbg] .t th{background:#1a1a1a;color:var(--gold)}:root[data-theme=bbg] .t td{border-bottom-color:#1a1a1a}
+:root[data-theme=bbg] .ph,:root[data-theme=bbg] .card h4{background:#151515}:root[data-theme=bbg] .card h4{color:var(--gold)}
+:root[data-theme=bbg] .card,:root[data-theme=bbg] .pill,:root[data-theme=bbg] .btn,:root[data-theme=bbg] .btn2,:root[data-theme=bbg] .chgbox,:root[data-theme=bbg] .tab,:root[data-theme=bbg] .chip,:root[data-theme=bbg] input,:root[data-theme=bbg] select{border-radius:0}
+:root[data-theme=bbg] .tab.on,:root[data-theme=bbg] .chip.on{background:var(--gold);color:#000;border-color:var(--gold)}
+:root[data-theme=bbg] input,:root[data-theme=bbg] select{background:#0d0d0d;border-color:#444}
+:root[data-theme=bbg] #q{background:#0d0d0d;color:var(--gold);text-transform:uppercase;border-color:var(--gold);font-weight:700;letter-spacing:.04em}
+:root[data-theme=bbg] .kf td{background:var(--p3)!important}:root[data-theme=bbg] .logo b{color:#fff}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media (max-width:1150px){body{overflow:auto}main{grid-template-columns:240px minmax(0,1fr);grid-template-rows:auto}#right{grid-column:1/-1}#center{min-height:480px}#bottom{min-height:360px}}
 </style>
 </head>
 <body>
 <div id="top">
-  <div class="logo"><img src="icon-192.png" alt="" width="24" height="24" style="vertical-align:-6px;margin-right:6px">MIDAS <b>TERMINAL</b></div>
-  <select id="scope" title="Market"></select>
-  <div id="sw"><input id="q" placeholder="Ticker or command  (HELP)   /" autocomplete="off" spellcheck="false"><div id="qres"></div></div>
+  <div class="logo"><img src="icon-192.png" alt="" width="22" height="22" style="vertical-align:-5px;margin-right:6px">MIDAS <b>TERMINAL</b></div>
+  <div id="sw"><input id="q" placeholder="Ticker or function, then Enter = GO    e.g.  RUNE GP   BRIEF   HL" autocomplete="off" spellcheck="false"><button class="gokey" id="gobtn" title="Run what you typed (Enter)">GO</button><div id="qres"></div></div>
+  <button class="akey" data-fn="MENU" title="Back to the previous screen (Backspace)">MENU</button><button class="akey" data-cmd="HELP" title="How it works (F1)">HELP</button>
+  <span style="flex:1"></span>
+  <span class="pill upd" id="updpill" data-fn="UPD" style="display:none"></span>
+  <span class="pill" id="errpill" style="display:none;cursor:pointer;border-color:var(--dn);color:#ffb3ba" data-fn="LOGS"></span>
   <span class="pill" id="feed"><i class="dot"></i><span>No data</span></span>
   <a id="umbral" href="https://umbralmarket.com/forever" target="_blank" rel="noopener" title="Gap-filling and backfill prices come from Umbral Market (free WoW Forever price data). Your own Blizzard pull is always used first." style="display:none;font-size:11px;color:var(--mut);text-decoration:none;white-space:nowrap">Data by Umbral Market</a>
-  <span class="pill" id="errpill" style="display:none;cursor:pointer;border-color:var(--dn);color:#ffb3ba" data-bt="logs"></span>
   <span class="pill" id="clock"></span>
-  <span style="flex:1"></span>
-  <div id="univw" style="position:relative"><button class="btn2" id="univbtn" title="Universe: which items count as liquid enough for movers, ticker and screens">UNIV &#9662;</button><div id="univ" class="pop"></div></div>
-  <button class="btn2" data-cmd="THEME" title="Switch between dark and Bloomberg amber">THEME</button>
-  <button class="btn2" data-cmd="HELP" title="Keys and commands">? HELP</button>
-  <button class="btn2" id="loadbtn" title="Import market history from a friend's Midas.lua or Auctionator.lua (prices only - never their characters). Saved until you remove it on the Logs tab.">Load file</button>
   <input type="file" id="file" accept=".lua" multiple hidden>
 </div>
 <nav id="fkeys"></nav>
+<div id="fhead"></div>
 <div id="banner"></div>
 <div id="idx"></div>
 <main id="trade">
@@ -178,12 +217,14 @@ body.drag::after{content:"Drop Midas.lua / MidasFarm.lua";position:fixed;inset:1
     <div class="tkt" id="tkt" style="display:none"></div>
   </section>
   <section class="pane" id="bottom">
-    <div class="ph" id="btabs"><button class="tab" data-bt="pos">Positions</button><button class="tab" data-bt="flip">Flip finder</button><button class="tab" data-bt="alert">Alerts</button><button class="tab" data-bt="farm">Farm today</button><button class="tab" data-bt="craft">Craft today</button><button class="tab" data-bt="scr">Screener</button><button class="tab" data-bt="ts">Time &amp; sales</button><button class="tab" data-bt="heat">Heatmap</button><button class="tab" data-bt="rep">Report</button><button class="tab" data-bt="acct">Account</button><button class="tab" data-bt="logs" id="logstab">Logs</button></div>
+    <div class="ph" id="btabs"><button class="tab" data-full="1" title="Full screen / back to the quote">&#10530;</button><button class="tab" data-bt="pos">Positions</button><button class="tab" data-bt="flip">Flip finder</button><button class="tab" data-bt="alert">Alerts</button><button class="tab" data-bt="farm">Farm today</button><button class="tab" data-bt="craft">Craft today</button><button class="tab" data-bt="scr">Screener</button><button class="tab" data-bt="ts">Time &amp; sales</button><button class="tab" data-bt="heat">Heatmap</button><button class="tab" data-bt="rep">Report</button><button class="tab" data-bt="acct">Account</button><button class="tab" data-bt="logs" id="logstab">Logs</button></div>
     <div class="scroll" id="bbody"></div>
   </section>
 </main>
 <section id="markets" style="display:none"></section>
 <section id="charts" style="display:none"></section>
+<section id="page" style="display:none"></section>
+<div id="newsbar"></div>
 <div id="cmenu"></div>
 <div id="help" class="modal"><div class="mbox" id="helpbox"></div></div>
 <div id="empty"><h2>No market data loaded</h2><p id="empty-msg">Open Midas Terminal from its desktop shortcut, or click <b>Load file</b> / drop <code>Midas.lua</code> or <code>Auctionator.lua</code> here.<br>It lives in <code>World of Warcraft\_forever_\WTF\Account\&lt;account&gt;\SavedVariables</code>.</p><button class="btn" onclick="document.getElementById('file').click()">Load file</button></div>
@@ -205,6 +246,7 @@ body.drag::after{content:"Drop Midas.lua / MidasFarm.lua";position:fixed;inset:1
 <script src="data.js"></script>
 <script src="api_data.js"></script>
 <script src="status.js"></script>
+<script src="version.js"></script>
 <script src="model.js"></script>
 <script src="ui.js"></script>
 </body>

@@ -3,6 +3,26 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v1.7.0 - 2026-12-09
+
+### New - the terminal now works like a Bloomberg terminal
+- **Functions and the command line.** Every screen is a function with a short code. Start typing anywhere and it goes into the command line; Enter is `<GO>`. Use `TICKER FUNCTION` (`RUNE GP`, `RUNE HP`) or just a function (`FARM`, `FLIP`). The command line suggests functions and items as you type, and `HL` lists them all. On an item screen, a function on its own (`N`, `TS`, `HP`) applies to that item.
+- **BRIEF, the daily brief, opens first.** It shows the top stories, every sector index with 1-day, 5-day and 1-month change, market breadth, gold traded in the last 24 hours, **what to farm today in each sector** (herbs, ore and gems, leather, cloth, elementals, fish, mob drops) with each sector's best weekday to sell, the best crafts, flips and disenchants right now, your portfolio and undercut auctions, and this week's calendar.
+- **New screens:** `TOP` (all news, filter by sector), `N` (news for an item), `WEI` (sector index monitor), `MOST` (most active by gold traded), `MOV` (gainers and losers by sector), `FARM` (top 10 to farm in each sector, with where to farm), `ECO` (calendar: weekly reset, your events, which sectors usually sell high or low each weekday), `MON` (watchlist monitor), `HP` (daily historical prices table), and a page for each sector.
+- **Yellow sector keys** `HERB` `ORE` `LEATH` `CLOTH` `ELEM` `FISH` `DROPS` `MIDAS`, also on `F2` to `F9`.
+- **Numbered lines.** Rows you can open have an amber number; type the number and press Enter.
+- **Function header** on every screen with the function code and item, plus **95) Back**, **96) Export** (CSV of the table on screen), **97) Functions** and **98) Help**. `Backspace` or `MENU` goes back, `PgUp`/`PgDn` pages through a screen.
+- **Trading screens open full size** (`PORT`, `FLIP`, `CRFT`, `DE`, `SCRN`, `ALRT`, `REP` ...). The ⤢ button switches between full size and the quote view.
+- **Scrolling news ticker** along the bottom; click a headline to open the item.
+- **Bloomberg amber-on-black is the default look**, with green GO / MENU / HELP keys and red action buttons. `THEME` switches back to the dark theme.
+
+### New - update notices
+- When a new version is released on GitHub, an **UPDATE** tag appears in the top bar, the daily brief says so, and the tray icon shows a notice once. `UPD` shows your version, the latest version, its release notes and a download button. It checks every 6 hours and needs no account.
+- After you install an update, an open terminal reloads into the new version by itself, then shows a **NEW** tag until you've seen what's new.
+
+### Fixed
+- Sector indices no longer jump wildly when one item has a mispriced listing (for example 1c one day and 30g the next). Each item's daily move now counts at most about 2x either way.
+
 ## v1.6.0 - 2026-12-09
 
 ### New - Umbral Market as backup data (your own key stays the main source)

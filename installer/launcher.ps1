@@ -144,6 +144,38 @@ public static class MTWin {
 
   $script:pending = (Get-Date).AddSeconds(25); Open-Window
 
+  # ---- update check: GitHub's latest release every 6 hours (no account or key). Writes app\update.js for the
+  # dashboard and pops a tray notice once per new version. Runs async so the tray never freezes.
+  $myVer = if (Test-Path (Join-Path $here 'VERSION')) { (Get-Content (Join-Path $here 'VERSION') -Raw).Trim() } else { '0.0.0' }
+  $script:updTask = $null; $script:updNext = (Get-Date).AddSeconds(30); $script:updShown = ''
+  function Start-UpdateCheck {
+    try {
+      [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+      if (-not $script:http) {
+        Add-Type -AssemblyName System.Net.Http
+        $script:http = New-Object System.Net.Http.HttpClient; $script:http.Timeout = [TimeSpan]::FromSeconds(30)
+        $script:http.DefaultRequestHeaders.UserAgent.ParseAdd('MidasTerminal/' + $myVer)
+      }
+      $script:updTask = $script:http.GetStringAsync('https://api.github.com/repos/dreifub/MidasTerminal/releases/latest')
+    } catch { $script:updTask = $null }
+  }
+  function Finish-UpdateCheck {
+    $t = $script:updTask; $script:updTask = $null
+    if ($t.Status -ne 'RanToCompletion') { return }
+    $r = $t.Result | ConvertFrom-Json
+    $latest = ([string]$r.tag_name) -replace '^[vV]', ''
+    if (-not $latest) { return }
+    $zip = ($r.assets | Where-Object { $_.name -like '*.zip' } | Select-Object -First 1).browser_download_url
+    if (-not $zip) { $zip = $r.html_url }
+    $info = [ordered]@{ latest = $latest; url = [string]$r.html_url; zip = [string]$zip; notes = [string]$r.body; published = [string]$r.published_at; checked = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
+    [IO.File]::WriteAllText((Join-Path $app 'update.js'), ('window.MIDAS_UPDATE = ' + ($info | ConvertTo-Json -Compress) + ';'), $utf8)
+    $newer = $false; try { $newer = [version]$latest -gt [version]$myVer } catch { }
+    if ($newer -and $script:updShown -ne $latest) {
+      $script:updShown = $latest
+      $tray.ShowBalloonTip(10000, "Midas Terminal v$latest is out", "You have v$myVer. Open the terminal and type UPD for what's new and the download.", 'Info')
+    }
+  }
+
   $timer = New-Object System.Windows.Forms.Timer
   $timer.Interval = 1000
   $timer.add_Tick({
@@ -161,6 +193,8 @@ public static class MTWin {
       } elseif ((Get-Date) -gt $script:pending) { $script:pending = [datetime]::MaxValue }   # browser never showed a window: stop trying
       $script:tick++
       if ($script:tick % 15 -eq 0) { Watch-Scans }
+      if ($script:updTask -and $script:updTask.IsCompleted) { Finish-UpdateCheck }
+      elseif (-not $script:updTask -and (Get-Date) -gt $script:updNext) { $script:updNext = (Get-Date).AddHours(6); Start-UpdateCheck }
     } catch { Write-MTError 'launcher' $_.Exception.Message }
   })
   $timer.Start()

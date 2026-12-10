@@ -43,7 +43,7 @@ The defaults are ruleset 1 (PvP) and house 113 (Horde). Community mapping for ot
 - In game, scan at the AH with Midas, then type `/farm`. You also get a top-3 report at login (`/farm login` turns it on or off).
 - WoW only saves scan data when you log out or `/reload`. While the dashboard window is open, it picks up new data within about 30 seconds of that.
 - You can also drag any `Midas.lua` and `MidasFarm.lua` onto the dashboard.
-- Keyboard: `/` jumps to search (type a symbol or a name), the arrow keys move through the watchlist, and Enter in **Compare** overlays a second item.
+- The terminal opens on **BRIEF**, the daily brief: top stories, sector indices, what to farm in each sector today, the best crafts, flips and disenchants, and this week's calendar.
 
 ## How picks are scored
 
@@ -63,7 +63,17 @@ Trends need data. With only a few days of scans, the numbers are rough, and they
 
 ## Keys and commands
 
-`1`-`0` switch screens (Markets, Trade, Charts, Positions, Flip, Craft, Screener, Time & sales, Alerts, Logs). `/` opens the command line: type a ticker, or `RUNE DES`, `ALERT RUNE < 5`, `WL Flips`, `THEME`, `UNIV`, `HELP`. Press `?` for the full list.
+It works like a Bloomberg terminal. Every screen is a function: start typing anywhere, then press Enter (= `<GO>`).
+
+- `BRIEF` `TOP` `MKTS` `WEI` `MOST` `MOV` `FARM` `ECO` `MON`: market screens (brief, news, overview, sector indices, most active, movers, what to farm, calendar, watchlist monitor).
+- `RUNE DES` `GP` `GIP` `HP` `BOOK` `TKT` `TS` `N` `G`: item functions (description, daily and hourly graph, historical prices, order book, ticket, sales tape, news, chart workspace). On an item screen, a function on its own applies to that item.
+- `PORT` `FLIP` `CRFT` `DE` `ENCH` `RSTK` `SCRN` `ALRT` `REP` `ACCT` `IMAP` `LOGS`: trading screens, full size.
+- Yellow sector keys `HERB` `ORE` `LEATH` `CLOTH` `ELEM` `FISH` `DROPS` `MIDAS` (or `F2`-`F9`): the sector index and every item in it.
+- Type a line number (the amber `1)`, `2)` ...) and press Enter to open that line. `Backspace` or `MENU` goes back, `PgUp`/`PgDn` pages, `Esc` cancels, `F1` is help.
+- `HL` lists every function. `UPD` shows your version, what's new and the download. **96) Export** saves the table on screen as a CSV file.
+- Commands: `ALERT RUNE < 5`, `ALERT FLIP 20`, `EVENT Phase 3`, `WL Flips`, `THEME`, `UNIV`.
+
+When a new version is released, an **UPDATE** tag appears in the top bar, the tray icon shows a notice, and the brief says so. After you install it, an open terminal reloads into the new version by itself.
 
 ## Errors and bug reports
 

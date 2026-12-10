@@ -602,12 +602,13 @@ MT.indices = function indices(S, span = 30) {
   });
   const out = {};
   Object.entries(groups).forEach(([g, items]) => {
+    // daily moves are capped at ~2x per item, so one mispriced listing (1c -> 30g) can't swing a whole index
     const start = S.last - span;
     const byDay = items.map(it => { const m = {}; it.candles.forEach(c => { if (c.d >= start) m[c.d] = c.c; }); return m; });
     let v = 100; const ser = [];
     for (let d = start; d <= S.last; d++) {
       let sum = 0, n = 0;
-      byDay.forEach(m => { if (m[d] && m[d - 1]) { sum += Math.log(m[d] / m[d - 1]); n++; } else if (m[d] && !m[d - 1]) { /* carried */ } });
+      byDay.forEach(m => { if (m[d] && m[d - 1]) { sum += clamp(Math.log(m[d] / m[d - 1]), -0.7, 0.7); n++; } else if (m[d] && !m[d - 1]) { /* carried */ } });
       const has = byDay.some(m => m[d]);
       if (!has) continue;
       if (n) v *= Math.exp(sum / n);

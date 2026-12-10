@@ -58,6 +58,9 @@ Copy-Item (Join-Path $root 'dashboard\*') $appDir -Recurse -Force
 Copy-Item (Join-Path $root 'installer\launcher.ps1') $home2 -Force
 Copy-Item (Join-Path $root 'installer\midas.ico') $home2 -Force
 Copy-Item (Join-Path $root 'VERSION') $home2 -Force -ErrorAction SilentlyContinue
+# the dashboard reads its own version from app\version.js (shows UPDATE when GitHub has a newer one, reloads after an update)
+$ver = if (Test-Path (Join-Path $root 'VERSION')) { (Get-Content (Join-Path $root 'VERSION') -Raw).Trim() } else { '' }
+if ($ver) { [IO.File]::WriteAllText((Join-Path $appDir 'version.js'), "window.MT_VERSION = '$ver';", (New-Object System.Text.UTF8Encoding($false))) }
 foreach ($f in @('uninstall.ps1', 'collector.ps1', 'api-setup.ps1', 'run_hidden.vbs', 'common.ps1')) { Copy-Item (Join-Path $root "installer\$f") $home2 -Force }
 Get-ChildItem $home2 -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
 # keep an existing API key on reinstall
