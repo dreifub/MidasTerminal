@@ -106,8 +106,16 @@ NS.LiveFor = liveFor
 function NS.Analyze(id, lastScanDay)
   local API = _G.MidasAPI
   if not API then return nil end
-  local hist = API.GetHistory(id, NS.WINDOW)
-  if not hist or #hist == 0 then return nil end
+  local raw = API.GetHistory(id, NS.WINDOW)
+  if not raw or #raw == 0 then return nil end
+  -- only days with a real price go into the maths: a low of 0, a missing value or NaN would turn the
+  -- log-price trend into NaN, and table.sort fails on NaN scores ("invalid order function for sorting")
+  local hist = {}
+  for _, h in ipairs(raw) do
+    local low, day = h.low, h.day
+    if type(low) == "number" and low > 0 and low < math.huge and type(day) == "number" and day == day then hist[#hist + 1] = h end
+  end
+  if #hist == 0 then return nil end
   local last = hist[#hist]
   if lastScanDay and last.day < lastScanDay - NS.STALE_DAYS then return nil end
 
@@ -159,6 +167,7 @@ function NS.Analyze(id, lastScanDay)
     * (1 + 0.5 * clamp(vsFair, -0.3, 0.3))
     * (0.5 + 0.5 * conf)
   local heat = clamp(slope, -0.15, 0.15) * 4 + clamp(-supply, -0.5, 0.5) + clamp(d1, -0.5, 0.5) * 0.5
+  if score ~= score or heat ~= heat then return nil end   -- never hand a NaN to the sort
 
   return {
     id = id, cur = cur, fair = fair, d1 = d1, slope = slope, supply = supply, qty = qty,
