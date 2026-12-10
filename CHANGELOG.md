@@ -3,6 +3,15 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v1.5.0 - 2026-12-09
+
+### New
+- **Auctionator data.** The terminal now reads Auctionator's price history: the daily lowest and highest price and the most listed, for every item you've scanned with it. Auctionator saves this in a binary format (CBOR) inside `Auctionator.lua`, and the terminal decodes it itself.
+  - **Automatic:** the desktop launcher picks up `Auctionator.lua` from the same SavedVariables folder as `Midas.lua` and refreshes it whenever WoW saves (logout or `/reload`).
+  - **Load file / drag and drop:** `Auctionator.lua` can be loaded like `Midas.lua`, on its own or together with it. Someone who only uses Auctionator, or a friend you send your file to, gets full charts and history.
+  - Auctionator's data only fills **days nothing else covers**: your Midas scans and the hourly Blizzard feed are more detailed and always win. Gear with random suffixes is merged per item.
+  - Note: Midas already imports up to 21 days of Auctionator history by itself, so if you use both addons this mostly adds the odd extra day.
+
 ## v1.4.1 - 2026-12-06
 
 ### Changed

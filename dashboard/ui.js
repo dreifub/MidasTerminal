@@ -1122,35 +1122,45 @@ function flash(t) { const f = $('#flash'); f.textContent = t; f.classList.add('s
 
 // ---------------------------------------------------------------- loading
 let files = {};
+// a file's bytes as a string of char codes 0-255: Auctionator's price data is binary inside the .lua file,
+// so it can't go through a UTF-8 (or "latin1" = windows-1252) text decoder
+async function fileBytes(f) {
+  const b = new Uint8Array(await f.arrayBuffer()); let s = '';
+  for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode.apply(null, b.subarray(i, i + 32768));
+  return s;
+}
 async function readFiles(list) {
   const got = {};
   for (const f of list) {
-    const txt = await f.text();
+    const raw = await fileBytes(f);
+    if (/AUCTIONATOR_PRICE_DATABASE\s*=/.test(raw)) { try { got.atr = MT.parseAuctionator(raw); } catch (e) { flash('Could not read Auctionator data: ' + e.message); } continue; }
+    const txt = new TextDecoder('utf-8').decode(Uint8Array.from(raw, c => c.charCodeAt(0)));
     if (/MidasFarmDB\s*=/.test(txt)) got.farm = MT.parseLua(txt).MidasFarmDB;
     else if (/MidasDB\s*=/.test(txt)) got.midas = MT.parseLua(txt).MidasDB;
   }
-  if (!got.midas && !got.farm) { flash('That is not Midas.lua or MidasFarm.lua'); return; }
+  if (!got.midas && !got.farm && !got.atr) { flash('That is not Midas.lua, MidasFarm.lua or Auctionator.lua'); return; }
   files = Object.assign({}, files, got);
-  rebuild(); flash('Loaded ' + Object.keys(got).map(k => k === 'midas' ? 'Midas.lua' : 'MidasFarm.lua').join(' + '));
+  rebuild(); flash('Loaded ' + Object.keys(got).map(k => ({ midas: 'Midas.lua', farm: 'MidasFarm.lua', atr: 'Auctionator.lua' })[k]).join(' + '));
 }
 function rebuild() {
   const keep = sel;
   prevCur = {}; Object.values(metrics).forEach(m => { prevCur[m.id] = m.cur; });
-  if (files.midas || window.MIDAS_API) setModel(MT.buildModel(files, window.MIDAS_API || null));
+  if (files.midas || files.atr || window.MIDAS_API) setModel(MT.buildModel(files, window.MIDAS_API || null));
   else if (window.MIDAS_MODEL) setModel(window.MIDAS_MODEL);
   if (keep && metrics[keep]) select(keep);
   changed = {}; Object.values(metrics).forEach(m => { const p = prevCur[m.id]; if (p && p !== m.cur) changed[m.id] = m.cur > p ? 1 : -1; });
   applyFlash(); setTimeout(() => { changed = {}; }, 3000);
 }
 function loadRaw() {
-  const R = window.MIDAS_RAW; if (!R || !R.midas) return false;
-  files.midas = MT.parseLua(R.midas).MidasDB;
+  const R = window.MIDAS_RAW; if (!R || (!R.midas && !R.auctionator)) return false;
+  if (R.midas) files.midas = MT.parseLua(R.midas).MidasDB;
   if (R.farm) files.farm = MT.parseLua(R.farm).MidasFarmDB;
+  if (R.auctionator) { try { files.atr = MT.parseAuctionator(R.auctionator); } catch (e) { if (window.MT_logError) window.MT_logError('Reading Auctionator data: ' + e.message); } }
   return true;
 }
 try {
   loadRaw();
-  if (files.midas || window.MIDAS_API) setModel(MT.buildModel(files, window.MIDAS_API || null));
+  if (files.midas || files.atr || window.MIDAS_API) setModel(MT.buildModel(files, window.MIDAS_API || null));
   else if (window.MIDAS_MODEL) { // web snapshot: model was built ahead of time
     const W = window.MIDAS_MODEL; setModel(MT.buildModel(W.files || {}, W.api || null));
   } else $('#empty').style.display = 'flex';

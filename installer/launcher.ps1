@@ -11,11 +11,18 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 $MT_Home = $here; . (Join-Path $here 'common.ps1')
 trap { Write-MTError 'launcher' $_.Exception.Message; Update-MTStatus; continue }
 
-function Find-Midas {
-  Get-ChildItem -Path $wtf -Filter 'Midas.lua' -Recurse -ErrorAction SilentlyContinue |
+function Find-Saved([string]$file) {
+  Get-ChildItem -Path $wtf -Filter $file -Recurse -ErrorAction SilentlyContinue |
     Where-Object { $_.Directory.Name -eq 'SavedVariables' } |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 }
+function Find-Midas { Find-Saved 'Midas.lua' }
+# Auctionator's price history (optional): the one next to Midas.lua, else the newest one
+function Find-Auctionator($midas) {
+  if ($midas) { $p = Join-Path $midas.DirectoryName 'Auctionator.lua'; if (Test-Path $p) { return Get-Item $p } }
+  Find-Saved 'Auctionator.lua'
+}
+$latin1 = [Text.Encoding]::GetEncoding(28591)   # byte-for-byte: Auctionator stores binary (CBOR) inside its .lua
 
 # JS string literal (fast manual escaping - big files are too slow for ConvertTo-Json)
 function JsStr([string]$s) {
@@ -25,18 +32,24 @@ function JsStr([string]$s) {
   return '"' + $s + '"'
 }
 
-function Write-Data($midas) {
-  $farmPath = Join-Path $midas.DirectoryName 'MidasFarm.lua'
-  $midasTxt = [IO.File]::ReadAllText($midas.FullName, $utf8)
-  $farmTxt  = if (Test-Path $farmPath) { [IO.File]::ReadAllText($farmPath, $utf8) } else { $null }
-  $stamp    = $midas.LastWriteTime.ToString('MMM d, h:mm tt')
-  $js = 'window.MIDAS_RAW = {"midas":' + (JsStr $midasTxt) + ',"farm":' + (JsStr $farmTxt) + ',"loadedAt":' + (JsStr $stamp) + '};'
+function Write-Data($midas, $atr) {
+  $midasTxt = $null; $farmTxt = $null; $atrTxt = $null
+  if ($midas) {
+    $farmPath = Join-Path $midas.DirectoryName 'MidasFarm.lua'
+    $midasTxt = [IO.File]::ReadAllText($midas.FullName, $utf8)
+    if (Test-Path $farmPath) { $farmTxt = [IO.File]::ReadAllText($farmPath, $utf8) }
+  }
+  if ($atr) { try { $atrTxt = [IO.File]::ReadAllText($atr.FullName, $latin1) } catch { Write-MTError 'launcher' ('Could not read Auctionator.lua: ' + $_.Exception.Message) } }
+  $newest = @($midas, $atr) | Where-Object { $_ } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  $stamp = if ($newest) { $newest.LastWriteTime.ToString('MMM d, h:mm tt') } else { '' }
+  $js = 'window.MIDAS_RAW = {"midas":' + (JsStr $midasTxt) + ',"farm":' + (JsStr $farmTxt) + ',"auctionator":' + (JsStr $atrTxt) + ',"loadedAt":' + (JsStr $stamp) + '};'
   [IO.File]::WriteAllText((Join-Path $app 'data.js'), $js, $utf8)
 }
 
 Update-MTStatus
 $midas = Find-Midas
-if ($midas) { Write-Data $midas } else {
+$atr = Find-Auctionator $midas
+if ($midas -or $atr) { Write-Data $midas $atr } else {
   [IO.File]::WriteAllText((Join-Path $app 'data.js'), '', $utf8)
 }
 
@@ -61,12 +74,14 @@ $showEvt = New-Object System.Threading.EventWaitHandle($false, [System.Threading
 $mutex = New-Object System.Threading.Mutex($false, 'MidasTerminalTray')
 if (-not $mutex.WaitOne(0)) { [void]$showEvt.Set(); exit }
 
-$last = if ($midas) { $midas.LastWriteTime } else { [datetime]::MinValue }
-function Watch-Scans {   # WoW saves Midas.lua on logout or /reload
-  $m = Find-Midas
-  if ($m -and $m.LastWriteTime -gt $script:last) {
+function Stamp($f) { if ($f) { $f.LastWriteTime } else { [datetime]::MinValue } }
+$last = [datetime]::MinValue; foreach ($f in @($midas, $atr)) { if ((Stamp $f) -gt $last) { $last = Stamp $f } }
+function Watch-Scans {   # WoW saves Midas.lua / Auctionator.lua on logout or /reload
+  $m = Find-Midas; $a = Find-Auctionator $m
+  $newest = [datetime]::MinValue; foreach ($f in @($m, $a)) { if ((Stamp $f) -gt $newest) { $newest = Stamp $f } }
+  if ($newest -gt $script:last) {
     Start-Sleep -Seconds 3   # let WoW finish writing
-    try { Write-Data $m; $script:last = $m.LastWriteTime } catch { }
+    try { Write-Data $m $a; $script:last = $newest } catch { }
   }
 }
 

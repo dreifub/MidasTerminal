@@ -187,6 +187,16 @@ MT.buildModel = function buildModel(files, api) {
     });
   }
 
+  // Auctionator price history (files.atr from MT.parseAuctionator): fills the days Midas and the
+  // Blizzard feed don't have - often weeks before either was set up
+  if (files.atr) Object.entries(files.atr).forEach(([realm, R]) => {
+    if (!Object.keys(R).length) return;
+    const name = MT.atrScope(realm, Object.keys(scopes)) || (Object.keys(scopes).length ? null : realm);
+    if (!name) return;
+    const S = scopeOf(name); S.atr = Object.keys(R).length;
+    Object.entries(R).forEach(([id, days]) => { const it = S.items[id] || (S.items[id] = { daily: [], pts: [] }); it.atrC = days; });
+  });
+
   // finish every item: sorted points + daily candles
   Object.values(scopes).forEach(S => {
     let last = 0;
@@ -244,6 +254,8 @@ function buildCandles(it) {
     if (v.length >= 8 && v[7] > 0) D[d].mv = v[7];
     if (it.weekly && it.weekly[d]) D[d].wk = true;   // older history rolled up into weekly candles
   });
+  // Auctionator only knows the day's lowest and highest low price and the most listed: used for days nothing else covers
+  if (it.atrC) Object.entries(it.atrC).forEach(([d, v]) => { if (!D[d]) D[d] = { d: +d, o: v[0], h: v[1], l: v[0], c: v[0], q: v[2], ot: 0, ct: 0, atr: true }; });
   return Object.values(D).sort((a, b) => a.d - b.d);
 }
 
@@ -266,6 +278,69 @@ MT.mergeHist = function mergeHist(S, b) {
   });
   return [...ids];
 };
+
+// ---------------------------------------------------------------- Auctionator import
+// Auctionator keeps a daily price history per item in AUCTIONATOR_PRICE_DATABASE[realm], saved as CBOR
+// chunks (binary strings) - each chunk is a map dbKey -> { l = lowest low by day, h = highest low by day,
+// a = most listed by day, m = last seen price }. Its day numbers count from 1 Jan 2020 like ours.
+// The file must be read byte-for-byte (latin1), not as UTF-8, or the binary chunks break.
+function cborDecode(s) {
+  let i = 0;
+  const u8 = () => s.charCodeAt(i++);
+  const uint = n => { let v = 0; for (let k = 0; k < n; k++) v = v * 256 + u8(); return v; };
+  const arg = info => info < 24 ? info : info === 24 ? u8() : info === 25 ? uint(2) : info === 26 ? uint(4) : info === 27 ? uint(8) : -1;
+  const utf8 = new TextDecoder('utf-8');
+  const bytes = n => { const b = new Uint8Array(n); for (let k = 0; k < n; k++) b[k] = s.charCodeAt(i + k) & 255; i += n; return b; };
+  function item() {
+    const ib = u8(), mt = ib >> 5, info = ib & 31;
+    if (mt === 7) {
+      if (info === 20) return false; if (info === 21) return true; if (info === 22 || info === 23) return null;
+      if (info === 25) { const h = uint(2), e = (h >> 10) & 31, f = h & 1023, sg = h >> 15 ? -1 : 1; return sg * (e === 0 ? f * 2 ** -24 : e === 31 ? (f ? NaN : Infinity) : (1 + f / 1024) * 2 ** (e - 15)); }
+      if (info === 26 || info === 27) { const n = info === 26 ? 4 : 8, dv = new DataView(new ArrayBuffer(n)); for (let k = 0; k < n; k++) dv.setUint8(k, u8()); return n === 4 ? dv.getFloat32(0) : dv.getFloat64(0); }
+      throw new Error('CBOR simple ' + info);
+    }
+    const len = arg(info);
+    if (len < 0) throw new Error('CBOR indefinite length not supported');
+    switch (mt) {
+      case 0: return len;
+      case 1: return -1 - len;
+      case 2: { const b = bytes(len); return String.fromCharCode.apply(null, b); }
+      case 3: return utf8.decode(bytes(len));
+      case 4: { const a = []; for (let k = 0; k < len; k++) a.push(item()); return a; }
+      case 5: { const o = {}; for (let k = 0; k < len; k++) { const key = item(); o[key] = item(); } return o; }
+      case 6: return item();   // tag: ignore it, keep the value
+    }
+  }
+  return item();
+}
+MT.cborDecode = cborDecode;
+// -> { realm: { itemID: { day: [low, high, listed] } } }   (gear with random suffixes merged per item ID)
+MT.parseAuctionator = function parseAuctionator(text) {
+  const t = MT.parseLua(text), P = t && t.AUCTIONATOR_PRICE_DATABASE;
+  if (!P || typeof P !== 'object') return null;
+  const out = {};
+  const parts = v => { if (typeof v === 'string') return [cborDecode(v)]; if (Array.isArray(v)) return v.flatMap(parts); if (v && typeof v === 'object') { if (v.l || v.h || v.m != null) return [v]; const ks = Object.keys(v).filter(k => /^\d+$/.test(k)); return ks.length && ks.every(k => typeof v[k] === 'string' || Array.isArray(v[k]) || (v[k] && typeof v[k] === 'object')) && !Object.keys(v).some(k => /^(gr?|p|\d+)[:]/.test(k)) ? ks.sort((a, b) => a - b).flatMap(k => parts(v[k])) : [v]; } return []; };
+  Object.entries(P).forEach(([realm, raw]) => {
+    if (realm === '__dbversion' || !raw) return;
+    let db = {};
+    try { parts(raw).forEach(o => { if (o && typeof o === 'object') Object.assign(db, o); }); } catch (e) { console.warn('Auctionator realm ' + realm + ': ' + e.message); return; }
+    const R = out[realm] = {};
+    Object.entries(db).forEach(([key, v]) => {
+      if (!v || typeof v !== 'object' || !v.h) return;
+      const m = /^(?:gr?:)?(\d+)/.exec(key); if (!m) return;   // "12345", "g:12345:ilvl", "gr:12345:suffix"; pets ("p:") skipped
+      const id = +m[1], D = R[id] || (R[id] = {});
+      Object.keys(v.h).forEach(d => {
+        const hi = +v.h[d], lo = v.l && v.l[d] != null ? +v.l[d] : hi, q = v.a && v.a[d] != null ? +v.a[d] : 0;
+        if (!(hi > 0)) return;
+        const e = D[d];
+        if (!e) D[d] = [lo, hi, q]; else { e[0] = Math.min(e[0], lo); e[1] = Math.max(e[1], hi); e[2] += q; }
+      });
+    });
+  });
+  return out;
+};
+// Auctionator realm names ("PvP Horde") -> our scope names ("Forever US PvP Horde")
+MT.atrScope = (realm, scopes) => scopes.find(sc => sc === realm || sc.endsWith(' ' + realm)) || null;
 
 // ---------------------------------------------------------------- analytics
 const clamp = MT.clamp = (v, a, b) => Math.max(a, Math.min(b, v));

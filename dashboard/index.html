@@ -152,7 +152,7 @@ body.drag::after{content:"Drop Midas.lua / MidasFarm.lua";position:fixed;inset:1
   <div id="univw" style="position:relative"><button class="btn2" id="univbtn" title="Universe: which items count as liquid enough for movers, ticker and screens">UNIV &#9662;</button><div id="univ" class="pop"></div></div>
   <button class="btn2" data-cmd="THEME" title="Switch between dark and Bloomberg amber">THEME</button>
   <button class="btn2" data-cmd="HELP" title="Keys and commands">? HELP</button>
-  <button class="btn2" id="loadbtn" title="Load Midas.lua / MidasFarm.lua from WTF\Account\&lt;account&gt;\SavedVariables">Load file</button>
+  <button class="btn2" id="loadbtn" title="Load Midas.lua, MidasFarm.lua or Auctionator.lua from WTF\Account\&lt;account&gt;\SavedVariables">Load file</button>
   <input type="file" id="file" accept=".lua" multiple hidden>
 </div>
 <nav id="fkeys"></nav>
@@ -185,7 +185,7 @@ body.drag::after{content:"Drop Midas.lua / MidasFarm.lua";position:fixed;inset:1
 <section id="charts" style="display:none"></section>
 <div id="cmenu"></div>
 <div id="help" class="modal"><div class="mbox" id="helpbox"></div></div>
-<div id="empty"><h2>No market data loaded</h2><p id="empty-msg">Open Midas Terminal from its desktop shortcut, or click <b>Load file</b> / drop <code>Midas.lua</code> here.<br>It lives in <code>World of Warcraft\_forever_\WTF\Account\&lt;account&gt;\SavedVariables</code>.</p><button class="btn" onclick="document.getElementById('file').click()">Load file</button></div>
+<div id="empty"><h2>No market data loaded</h2><p id="empty-msg">Open Midas Terminal from its desktop shortcut, or click <b>Load file</b> / drop <code>Midas.lua</code> or <code>Auctionator.lua</code> here.<br>It lives in <code>World of Warcraft\_forever_\WTF\Account\&lt;account&gt;\SavedVariables</code>.</p><button class="btn" onclick="document.getElementById('file').click()">Load file</button></div>
 <div id="flash"></div><div id="tip"></div>
 <script>
 /* dashboard error capture for the Logs tab (kept in this browser only) */
