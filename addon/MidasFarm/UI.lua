@@ -300,7 +300,7 @@ local function report()
       local m = rows[i]
       print(string.format("  %d. %s  %s  trend %s  - %s", i, m.name, money(m.cur), pct(m.slope, true), m.where or ""))
     end
-  end)
+  end, true)
 end
 
 -- Events ------------------------------------------------------------------------------

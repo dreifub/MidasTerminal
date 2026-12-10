@@ -191,8 +191,17 @@ end
 
 -- Build the pick list --------------------------------------------------------------
 -- calls done(rows) when finished; "everything" mode walks all Midas keys over several frames
-function NS.BuildPicks(done)
+-- Only the newest list build may finish: a newer call (Refresh, a scan finishing) cancels the running
+-- "everything" walk and stops an older build from drawing over newer results.
+-- independent = true (the login report) neither cancels nor is cancelled by list builds.
+function NS.BuildPicks(done, independent)
   local API = _G.MidasAPI
+  local gen
+  if not independent then
+    NS._buildGen = (NS._buildGen or 0) + 1; gen = NS._buildGen
+    if NS._buildTicker then NS._buildTicker:Cancel(); NS._buildTicker = nil end
+  end
+  local function current() return independent or gen == NS._buildGen end
   if not (API and API.IsReady and API.IsReady()) then done({}, "Midas is not ready yet") return end
   local lastDay = API.GetLastScanDay()
   local rows = {}
@@ -207,9 +216,10 @@ function NS.BuildPicks(done)
   end
 
   local function finish()
+    if not current() then return end
     local key = NS.db.settings.sort == "trend" and "heat" or "score"
     table.sort(rows, function(a, b) return (a[key] or 0) > (b[key] or 0) end)
-    NS.lastRows, NS.lastBuilt = rows, time()
+    if not independent then NS.lastRows, NS.lastBuilt = rows, time() end
     done(rows)
   end
 
@@ -220,6 +230,7 @@ function NS.BuildPicks(done)
   local i = 1
   local ticker
   ticker = C_Timer.NewTicker(0.01, function()
+    if not current() then ticker:Cancel() return end
     local stop = math.min(i + 250, #keys)
     for k = i, stop do
       local id = tonumber(keys[k])
@@ -236,8 +247,9 @@ function NS.BuildPicks(done)
       end
     end
     i = stop + 1
-    if i > #keys then ticker:Cancel(); finish() end
+    if i > #keys then ticker:Cancel(); if not independent and NS._buildTicker == ticker then NS._buildTicker = nil end; finish() end
   end)
+  if not independent then NS._buildTicker = ticker end
 end
 
 -- cache item names for the desktop dashboard (it can't call GetItemInfo).
