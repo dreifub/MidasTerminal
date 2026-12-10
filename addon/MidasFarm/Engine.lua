@@ -92,9 +92,17 @@ local function liveFor(id)
   if not L then return nil end
   if NS._scope == nil then
     NS._scope = false
+    -- exact character match: "Name-Realm" first, then "Name-" on any realm. A plain prefix test let a
+    -- character called "Ele" pick up "Electamage-..." data.
     local me = UnitName("player") or ""
+    local exact, pre = me .. "-" .. (GetRealmName() or ""), me .. "-"
     for ck, c in pairs(MidasDB.chars or {}) do
-      if c.scope and ck:sub(1, #me) == me then NS._scope = c.scope; break end
+      if c.scope and ck == exact then NS._scope = c.scope; break end
+    end
+    if not NS._scope and me ~= "" then
+      for ck, c in pairs(MidasDB.chars or {}) do
+        if c.scope and ck:sub(1, #pre) == pre then NS._scope = c.scope; break end
+      end
     end
   end
   local t = NS._scope and L[NS._scope]
