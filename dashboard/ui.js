@@ -111,6 +111,8 @@ function renderFeed() {
   }
   else { const age = Math.round((Date.now() - MT.dayDate(S.last).getTime()) / 864e5); txt = `Midas scans &middot; last ${fmtDay(S.last)}`; state = age <= 1 ? 'live' : 'stale'; }
   f.innerHTML = `<i class="dot ${state}"></i><span>${txt}</span>`;
+  // Umbral Market's terms: a visible "Data by Umbral Market" link wherever its prices can appear
+  const ub = $('#umbral'); if (ub) ub.style.display = S.umbral ? '' : 'none';
   f.title = S.api ? `Hourly auto-tracking is on (${(S.api.auctions || 0).toLocaleString()} auctions in the last pull)` : 'Auto-tracking is off: run "Midas Terminal - API setup" from the Start menu to turn on hourly updates';
 }
 setInterval(() => { $('#clock').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }, 1000);
@@ -195,7 +197,7 @@ function renderQuote() {
     <span class="sig ${sc}">${sig}</span>
     <span style="flex:1"></span>
     <button class="btn2" data-act="alert" title="Set a price alert">${hasAlert ? '&#128276; Alert set' : '&#128276; Alert'}</button>
-    <a class="btn2" style="text-decoration:none" target="_blank" rel="noopener" href="https://www.wowhead.com/classic/item=${sel}">Wowhead &#8599;</a>`;
+    <a class="btn2" style="text-decoration:none" target="_blank" rel="noopener" href="https://www.wowhead.com/classic/item=${sel}">Wowhead &#8599;</a>${S.umbral ? `<a class="btn2" style="text-decoration:none" target="_blank" rel="noopener" title="Price history on Umbral Market" href="https://umbralmarket.com/forever/item/${sel}">Umbral &#8599;</a>` : ''}`;
   const T = ['1D', '3D', '1W', '1M', '3M', 'All'];
   $('#tools').innerHTML = T.map(t => `<button class="tab ${tf === t ? 'on' : ''}" data-tf="${t}">${t}</button>`).join('') + '<span class="sep"></span>' +
     `<button class="tab ${ctype === 'candle' ? 'on' : ''}" data-ct="candle">Candles</button><button class="tab ${ctype === 'line' ? 'on' : ''}" data-ct="line">Line</button><span class="sep"></span>` +
@@ -389,6 +391,7 @@ function coverageHtml() {
   const mb = b => (b / 1048576).toFixed(1) + ' MB';
   return `<div class="covbox"><div><span class="mut">Snapshots captured</span> 24h ${win(24)} &middot; 7 days ${win(168)} &middot; 30 days ${win(720)} &middot; <span class="mut">since ${fmt(cv[0])}</span></div>
     ${st ? `<div><span class="mut">Storage</span> <b>${mb(st.bytes)}</b> of ${st.capMB} MB cap &middot; hourly detail kept ${st.hDays} days for ${(S.tracked || 0).toLocaleString()} tracked items <span class="mut" title="Set maxStorageMB in %LOCALAPPDATA%\\MidasTerminal\\config.json">(cap: maxStorageMB in config.json)</span></div>` : ''}
+    ${S.umbral ? `<div><span class="mut">Umbral Market</span> ${S.umbral.backfilled ? `backfilled <b>${S.umbral.backfilled.toLocaleString()}</b> item-days on the last daily check` : (S.umbral.day ? 'daily backfill checked' + (S.umbral.day >= MT.dayOfTs(Date.now() / 1000) ? ' today' : ' ' + fmtDay(S.umbral.day)) + ' - nothing missing' : 'daily backfill not run yet')}${S.umbral.filled ? ` &middot; <b>${S.umbral.filled.toLocaleString()}</b> items filled this hour (Blizzard pull incomplete)` : ''} <a href="https://umbralmarket.com/forever" target="_blank" rel="noopener" class="mut">Data by Umbral Market</a></div>` : ''}
     ${gl ? `<ul class="gaps">${gl}</ul>` : '<div class="up">No missed hours. &#10003;</div>'}
     <div class="hint">Blizzard keeps no history, so a missed hour is gone for good. Keep the PC awake and signed in (a locked screen is fine).</div></div>`;
 }
@@ -908,7 +911,7 @@ function hideMenu() { const m = $('#cmenu'); if (m) m.classList.remove('show'); 
 function openMenu(id, x, y) {
   const L = wls.lists[wls.active] || [], inWl = L.includes(id), craftable = (window.MIDAS_CRAFT || { rec: [] }).rec.some(r => r[0] === id);
   const it = [['open', 'Open in Trade', 'Enter'], ['chart', 'Chart in the active panel'], ['wl', (inWl ? 'Remove from ' : 'Add to ') + esc(wls.active)], ['alert', 'Set a price alert'],
-    ...(craftable ? [['palert', 'Craft profit alert']] : []), ['ts', 'Time &amp; sales'], ['wh', 'Open on Wowhead &#8599;'], ['copy', 'Copy name']];
+    ...(craftable ? [['palert', 'Craft profit alert']] : []), ['ts', 'Time &amp; sales'], ['wh', 'Open on Wowhead &#8599;'], ...(S.umbral ? [['um', 'Open on Umbral Market &#8599;']] : []), ['copy', 'Copy name']];
   const m = $('#cmenu');
   m.innerHTML = `<div class="ch"><b>${esc(tickOf(id))}</b> ${esc(nameOf(id))}${metrics[id] ? ' &middot; ' + mtx(metrics[id].cur) : ''}</div>` + it.map(([k, l, kb]) => `<button data-cma="${k}" data-cid="${id}">${l}${kb ? `<kbd>${kb}</kbd>` : ''}</button>`).join('');
   m.classList.add('show'); menuAt = Date.now();
@@ -923,6 +926,7 @@ function menuAct(k, id) {
     setTimeout(() => { if (k === 'palert' && $('#pk')) { $('#pk').value = 'craft'; $('#pmin').focus(); } else if ($('#ap')) $('#ap').focus(); }, 30); }
   else if (k === 'ts') { tsOnlySel = true; sel = id; bt('ts'); }
   else if (k === 'wh') window.open('https://www.wowhead.com/classic/item=' + id, '_blank', 'noopener');
+  else if (k === 'um') window.open('https://umbralmarket.com/forever/item/' + id, '_blank', 'noopener');
   else if (k === 'copy') { const n = nameOf(id); try { navigator.clipboard.writeText(n).then(() => flash('Copied: ' + n), () => flash('Copy failed')); } catch (e) { flash('Copy failed'); } }
 }
 document.addEventListener('contextmenu', e => {

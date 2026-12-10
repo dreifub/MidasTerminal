@@ -65,6 +65,15 @@ The default is the **US PvP ruleset, Horde** auction house. If you play somewher
 
 EU players: set `region` to `eu`. These house numbers come from the community, not from Blizzard docs, so after changing them run **Midas Terminal - API setup** again and compare the test prices with your AH.
 
+## Umbral Market (automatic backup data)
+
+Your own Battle.net key is always the main source. On top of it, the collector uses **Umbral Market**, a free WoW Forever price service (https://umbralmarket.com/forever), in two ways:
+
+- **Backfill:** once a day, it fills in days you have no data for, up to 90 days back. A new install starts with real charts instead of an empty history. Days you collected yourself are never overwritten.
+- **Fallback:** if Blizzard's API fails (for example a 502 on the commodities half), the missing items for that hour come from Umbral's latest scan of your auction house. The pull still retries in 5 minutes for the real data.
+
+No account or key is needed for Umbral. The terminal shows "Data by Umbral Market" next to the feed status, as their terms ask. To turn it off, add `"umbral": false` to `config.json`.
+
 ## Running it 24/7 and how much space it uses
 
 Blizzard keeps no auction history, so **every hour the collector misses is gone for good**. For complete data:

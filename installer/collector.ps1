@@ -128,6 +128,33 @@ function Get-ApiRetry($path, $token, $ns = 'dynamic', $ims = 0) {
   }
 }
 
+# ---- Umbral Market: free WoW Forever price data (read from Blizzard about once an hour) ------------------
+# Used next to YOUR OWN Blizzard pull, never instead of it: it backfills days you have no data for (up to 90)
+# and covers items when Blizzard's API fails. Terms: the dashboard shows "Data by Umbral Market" wherever prices
+# appear, and we ask for each house at most about once an hour. config.json "umbral": false turns it off.
+$useUmbral = -not ($cfg.PSObject.Properties.Name -contains 'umbral') -or [bool]$cfg.umbral
+$ver = if (Test-Path (Join-Path $here 'VERSION')) { (Get-Content (Join-Path $here 'VERSION') -Raw).Trim() } else { '?' }
+function Get-Umbral($path) {
+  $req = [System.Net.HttpWebRequest]::Create('https://umbralmarket.com' + $path)
+  $req.UserAgent = "MidasTerminal/$ver (+https://github.com/dreifub/MidasTerminal)"
+  $req.AutomaticDecompression = [System.Net.DecompressionMethods]::GZip -bor [System.Net.DecompressionMethods]::Deflate
+  $req.Timeout = 60000; $req.ReadWriteTimeout = 180000
+  $resp = $req.GetResponse()
+  try { $sr = New-Object IO.StreamReader($resp.GetResponseStream()); $txt = $sr.ReadToEnd() } finally { $resp.Close() }
+  return ,$ser.DeserializeObject($txt)
+}
+# our house on Umbral: ruleset (1 = PvP) + faction (house 110 Alliance, 113 Horde, 116 Blackwater)
+function Get-UmbralHouse {
+  $slug = switch ([int]$cfg.ruleset) { 1 { 'pvp' } default { 'normal' } }
+  $fac = switch ([int](@($cfg.houses)[0])) { 110 { 'alliance' } 116 { 'neutral' } default { 'horde' } }
+  $h = Get-Umbral "/api/forever/v1/houses?region=$($cfg.region)"
+  foreach ($st in $h['sets']) {
+    $r = ([string]$st['ruleset']).ToLower(); $l = ([string]$st['label']).ToLower()
+    if (($r -eq $slug -or $l -eq $slug) -and -not $st['empty']) { return @{ id = [long]$st['houses'][$fac]; set = [string]$st['set']; faction = $fac; updated = [long]$h['updated'] } }
+  }
+  throw "Umbral Market lists no $slug house for region $($cfg.region)"
+}
+
 # ---- collect ---------------------------------------------------------------------
 $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 $day = ([datetime]::Now.Date - [datetime]'2020-01-01').Days       # Midas day index (local days since 2020-01-01)
@@ -135,9 +162,9 @@ $day = ([datetime]::Now.Date - [datetime]'2020-01-01').Days       # Midas day in
 # Blizzard publishes a new auction snapshot about once an hour. The task runs every 5 minutes:
 # no network at all until a snapshot is due, then a conditional request that only downloads when it changed.
 $statePath = Join-Path $dataDir 'state.json'
-$state = [ordered]@{ lastMod = [long]0; lastPull = [long]0; lastCheck = [long]0; checks = [long]0; lastRoll = [long]0; histTs = [long]0; hDays = [long]14 }
+$state = [ordered]@{ lastMod = [long]0; lastPull = [long]0; lastCheck = [long]0; checks = [long]0; lastRoll = [long]0; histTs = [long]0; hDays = [long]14; umbralDay = [long]0 }
 if (Test-Path $statePath) {
-  try { $st = Get-Content $statePath -Raw | ConvertFrom-Json; foreach ($k in @('lastMod', 'lastPull', 'lastCheck', 'checks', 'lastRoll', 'histTs', 'hDays')) { if ($null -ne $st.$k) { $state[$k] = [long]$st.$k } } } catch { }
+  try { $st = Get-Content $statePath -Raw | ConvertFrom-Json; foreach ($k in @('lastMod', 'lastPull', 'lastCheck', 'checks', 'lastRoll', 'histTs', 'hDays', 'umbralDay')) { if ($null -ne $st.$k) { $state[$k] = [long]$st.$k } } } catch { }
 }
 function Save-State { try { [IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false))) } catch { } }
 if (-not $Test -and $state.lastMod -gt 0 -and ($now - $state.lastMod) -lt 50 * 60) {
@@ -207,6 +234,26 @@ foreach ($house in $cfg.houses) {
     }
   }
 }
+# Blizzard failed (fully, or the commodities half): take the missing items from Umbral Market's latest scan
+$umbralFill = 0; $umbralMv = New-Object 'System.Collections.Generic.Dictionary[int,long]'
+if (($partial -or $total -eq 0) -and $useUmbral) {
+  try {
+    $u = Get-UmbralHouse
+    $it = Get-Umbral "/api/forever/v1/items?region=$($cfg.region)&set=$($u.set)&faction=$($u.faction)"
+    $f = @($it['fields']); $ix = @{}; for ($j = 0; $j -lt $f.Count; $j++) { $ix[[string]$f[$j]] = $j }
+    foreach ($r in $it['rows']) {
+      if ([string]$r[$ix['bkey']]) { continue }                       # random-suffix variants: skip
+      $id = [int]$r[$ix['id']]; if ($low.ContainsKey($id)) { continue }   # Blizzard's own data wins
+      $p = [long]$r[$ix['minp']]; $q = [long]$r[$ix['qty']]; if ($p -le 0 -or $q -le 0) { continue }
+      Add-Listing $id $p $q; $cnt[$id] = [int]$r[$ix['n']]; $umbralMv[$id] = [long]$r[$ix['mkt']]; $umbralFill++
+    }
+    if ($umbralFill) {
+      $total += $umbralFill
+      if ($snapAt -le 0) { $snapAt = if ($u.updated -gt 0) { $u.updated } else { [long]$now } }
+      Log ("Blizzard pull incomplete - {0} items filled from Umbral Market" -f $umbralFill)
+    }
+  } catch { Log ('Umbral Market fallback failed: ' + $_.Exception.Message) }
+}
 if ($total -eq 0) { Fail 'API returned no auctions - nothing saved' 3 }
 
 # market value: average price of the cheapest 15% of units (at least 1) - one troll listing can't move it
@@ -219,6 +266,7 @@ foreach ($id in $lad.Keys) {
   }
   $mv[$id] = [long][math]::Round($cost / [math]::Max(1, $got))
 }
+foreach ($kv in $umbralMv.GetEnumerator()) { if ($kv.Value -gt 0) { $mv[$kv.Key] = $kv.Value } }
 
 # ---- history store ---------------------------------------------------------------
 # JSON is written by hand: JavaScriptSerializer.Serialize trips over PowerShell's hidden
@@ -367,8 +415,39 @@ function Merge-Week($w, [string]$wk, $v) {
   if (-not $w.ContainsKey($wk)) { $w[$wk] = $v.Clone(); return }
   $o = $w[$wk]; $o[1] = [math]::Max($o[1], $v[1]); $o[2] = [math]::Min($o[2], $v[2]); $o[3] = $v[3]; $o[4] = $v[4]; $o[5] += $v[5]; $o[6] += $v[6]; $o[7] = $v[7]
 }
+# ---- Umbral Market backfill (once a day): fills days you have no data for, up to 90 days back -----------
+# Your own candles always win; tracked items get the full 90 days, one-off gear only its 14-day daily window.
+$forceRoll = $false; $umbralAdded = 0
+if ($useUmbral -and -not $partial -and $state.umbralDay -lt $day) {
+  try {
+    $u = Get-UmbralHouse
+    $hist = Get-Umbral "/api/forever/v1/history?region=$($cfg.region)&house=$($u.id)"
+    $dayIdx = New-Object System.Collections.Generic.List[int]
+    foreach ($t in $hist['days']) { $dayIdx.Add(([DateTimeOffset]::FromUnixTimeSeconds([long]$t).UtcDateTime.Date - [datetime]'2020-01-01').Days) }
+    foreach ($kv in $hist['items'].GetEnumerator()) {
+      $k = [string]$kv.Key; $isT = $stack.Contains([int]$k); $arr = $kv.Value
+      if ($null -eq $arr) { continue }
+      for ($i = 0; $i -lt $arr.Count -and $i -lt $dayIdx.Count; $i++) {
+        $v = $arr[$i]; if ($null -eq $v) { continue }
+        $dd = $dayIdx[$i]
+        if ($dd -ge $day) { continue }                                # today comes from your own pull
+        if (-not $isT -and $dd -lt $day - 14) { continue }
+        $p = [long]$v[0]; if ($p -le 0) { continue }
+        if (-not $candles.ContainsKey($k)) { $candles[$k] = New-Object 'System.Collections.Generic.Dictionary[string,object]' }
+        $c = $candles[$k]; $ds = [string]$dd
+        if ($c.ContainsKey($ds)) { continue }
+        $a = New-Object 'long[]' 8; $a[0] = $p; $a[1] = $p; $a[2] = $p; $a[3] = $p; $a[4] = [long]$v[3]; $a[7] = [long]$v[1]
+        $c[$ds] = $a; $umbralAdded++
+        if ($dd -lt $day - 35) { $forceRoll = $true }
+      }
+    }
+    $state.umbralDay = $day
+    Log ("Umbral Market: filled {0} item-days you had no data for" -f $umbralAdded)
+  } catch { Log ('Umbral Market backfill failed: ' + $_.Exception.Message) }
+}
+
 $rolled = $false
-if (-not $partial -and $state.lastRoll -lt $day) {
+if (-not $partial -and ($state.lastRoll -lt $day -or $forceRoll)) {
   $keepDays = 35; $hKeep = [math]::Max(7, [int]$state.hDays)
   $dayStart = [DateTimeOffset]::new([datetime]::Now.Date).ToUnixTimeSeconds()
   # what moves out of candles.json / hourly.json, grouped by file
@@ -409,7 +488,7 @@ if (-not $partial -and $state.lastRoll -lt $day) {
     if ($moveC.ContainsKey($b)) {
       foreach ($r in $moveC[$b]) {
         $k = $r[0]; $dd = [int]$r[1]; $v = $r[2]
-        if ($stack.Contains([int]$k)) { if (-not $D.ContainsKey($k)) { $D[$k] = @{} }; $D[$k][[string]$dd] = $v }
+        if ($stack.Contains([int]$k)) { if (-not $D.ContainsKey($k)) { $D[$k] = @{} }; if (-not $D[$k].ContainsKey([string]$dd)) { $D[$k][[string]$dd] = $v } }   # never overwrite a day already on file
         else { if (-not $W.ContainsKey($k)) { $W[$k] = @{} }; Merge-Week $W[$k] ([string](WeekOf $dd)) $v }
       }
     }
@@ -586,6 +665,7 @@ $js = 'window.MIDAS_API = {"region":' + (JStr $cfg.region) + ',"ruleset":' + [st
   ',"updated":' + [string][long]$now + ',"snapshotAt":' + [string][long]$snapAt + ',"prevSnapshotAt":' + [string][long]$prevAt + ',"auctions":' + [string][long]$total + ',"hourlyTs":[' + ($tsParts -join ',') + ']' +
   ',"hourly":' + $hourlyJson + ',"candles":' + $candlesJson + ',"book":' + $bookJson + ',"tape":' + $tapeJson +
   ',"prof":' + $profJson + ',"coverage":' + $covJson + ',"histBuckets":' + $NB + ',"tracked":' + $stack.Count +
+  ',"umbral":' + $(if ($useUmbral) { '{"filled":' + $umbralFill + ',"backfilled":' + $umbralAdded + ',"day":' + [long]$state.umbralDay + '}' } else { 'null' }) +
   ',"storage":{"bytes":' + $bytes + ',"capMB":' + $capMB + ',"hDays":' + [int]$state.hDays + '}};'
 Save-Text (Join-Path $appDir 'api_data.js') $js
 

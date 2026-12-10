@@ -171,7 +171,7 @@ MT.buildModel = function buildModel(files, api) {
       const want = new RegExp('^Forever ' + (api.region || 'us').toUpperCase() + ' ' + m[0] + ' ' + m[1]);
       const name = Object.keys(scopes).find(k => want.test(k)) || ('Forever ' + (api.region || 'us').toUpperCase() + ' ' + m[0] + ' ' + m[1]);
       const S = scopeOf(name); S.api = { updated: api.updated, auctions: api.auctions, snapshotAt: api.snapshotAt || api.updated, prevSnapshotAt: api.prevSnapshotAt || 0 };
-      S.prof = api.prof || {}; S.coverage = api.coverage || []; S.storage = api.storage || null; S.histBuckets = api.histBuckets || 0; S.tracked = api.tracked || 0;
+      S.prof = api.prof || {}; S.coverage = api.coverage || []; S.storage = api.storage || null; S.histBuckets = api.histBuckets || 0; S.tracked = api.tracked || 0; S.umbral = api.umbral || null;
       S.tape = (api.tape || []).map(t => ({ ts: t[0], id: t[1], units: t[2], value: t[3] })).sort((a, b) => b.ts - a.ts);
       const ts = api.hourlyTs;
       Object.entries(api.hourly || {}).forEach(([id, arr]) => {

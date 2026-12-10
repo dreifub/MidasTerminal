@@ -3,6 +3,16 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v1.6.0 - 2026-12-09
+
+### New - Umbral Market as backup data (your own key stays the main source)
+- **90-day backfill.** Once a day, the collector fetches Umbral Market's daily history for your auction house (lowest price, market value, quantity) and fills in only the days you have no data for, up to 90 days back. A new install (like a friend's) starts with real charts and trends right away. Your own collected days are never overwritten.
+- **Fallback when Blizzard fails.** If the Blizzard pull comes back incomplete (e.g. a 502 on commodities) or fails completely, the missing items for that hour come from Umbral's latest scan of your house, with Umbral's market value. The pull still counts as incomplete and retries in 5 minutes for the real data.
+- Everyone keeps using **their own Battle.net key**; Umbral needs no key or account.
+- **Attribution** as Umbral's terms require: "Data by Umbral Market" next to the feed status, an **Umbral** link on each item's quote, **Open on Umbral Market** in the right-click menu, and an Umbral status line on the Logs tab (days backfilled, items filled).
+- Turn it off with `"umbral": false` in `config.json`.
+- Tested against mock Umbral responses in its documented format: first-run backfill, no second backfill the same day, commodities failing, Blizzard fully down, and Umbral down too (falls back to the old partial behaviour).
+
 ## v1.5.1 - 2026-12-09
 
 ### Changed - importing a friend's data no longer replaces yours
