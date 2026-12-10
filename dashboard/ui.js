@@ -1143,7 +1143,7 @@ function pUpd() {
   const n = updNewer();
   return `<div class="g2">${card('VERSION', `<div class="ks"><span>Installed</span><b>${v ? 'v' + esc(v) : '<span class="mut">unknown</span>'}</b><span>Latest release</span><b>${u ? 'v' + esc(u.latest) + (u.published ? ' <span class="mut">(' + new Date(u.published).toLocaleDateString() + ')</span>' : '') : '<span class="mut">not checked yet</span>'}</b><span>Status</span><b>${n ? '<span class="warn">Update available</span>' : u ? '<span class="up">Up to date</span>' : '-'}</b><span>Last checked</span><b>${u && u.checked ? ago(u.checked) : '-'}</b></div>
     <div class="bar">${n && u.zip ? `<a class="btn" href="${esc(u.zip)}" target="_blank" rel="noopener">Download v${esc(u.latest)}</a>` : ''}${u && u.url ? `<a class="btn2" href="${esc(u.url)}" target="_blank" rel="noopener">Release page &#8599;</a>` : ''}<button class="btn2" data-upd="check">Check now</button></div>
-    ${n ? '<p class="hint">To update: download the zip, unzip it, and double-click <b>Install.bat</b>. Your API key, history and settings are kept. This window reloads by itself when the new version is installed.</p>' : '<p class="hint">Checked against GitHub every 6 hours. When a new version is pushed, an <b class="warn">&#9650; UPDATE</b> tag shows in the top bar, the tray icon pops a notice, and the daily brief says so.</p>'}`)}
+    ${n ? '<p class="hint">To update: download the zip, unzip it, and double-click <b>Install.bat</b>. Your API key, history and settings are kept. This window reloads by itself when the new version is installed.</p>' : '<p class="hint">Checked against GitHub every hour. When a new version is pushed, an <b class="warn">&#9650; UPDATE</b> tag shows in the top bar, the tray icon pops a notice, and the daily brief says so.</p>'}`)}
     ${card(u ? `WHAT'S NEW IN v${esc(u.latest)}` : "WHAT'S NEW", u && u.notes ? `<div class="md">${mdLite(u.notes)}</div>` : '<div class="hint">Release notes appear here after the first update check.</div>')}</div>`;
 }
 function pFns() {
@@ -1163,7 +1163,7 @@ const justUpdated = () => { const v = MYVER(), s = store.get('seenVer', null); i
 async function checkUpdate(force) {
   const L = window.MIDAS_UPDATE;   // written by the tray app (no browser network needed)
   if (L && L.latest && (!updInfo || (L.checked || 0) > (updInfo.checked || 0))) { updInfo = L; store.set('upd', updInfo); }
-  if (force || !updInfo || Date.now() / 1000 - (updInfo.checked || 0) > 6 * 3600) {
+  if (force || !updInfo || Date.now() / 1000 - (updInfo.checked || 0) > 3600) {
     try {
       const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status);
       const j = await r.json(), z = (j.assets || []).find(a => /\.zip$/i.test(a.name));

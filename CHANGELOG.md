@@ -3,6 +3,11 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v1.7.3 - 2026-12-10
+
+### Changed
+- **Update notices come faster.** The terminal and the tray app now check GitHub for a new version every hour (was every 6 hours). When one is out you get the **▲ UPDATE** tag in the top bar, a tray notice, and a line in the daily brief. Click the tag (or type `UPD`) for what's new and the download.
+
 ## v1.7.2 - 2026-12-10
 
 ### Changed

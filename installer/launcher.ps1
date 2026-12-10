@@ -145,7 +145,7 @@ public static class MTWin {
 
   $script:pending = (Get-Date).AddSeconds(25); Open-Window
 
-  # ---- update check: GitHub's latest release every 6 hours (no account or key). Writes app\update.js for the
+  # ---- update check: GitHub's latest release every hour (no account or key). Writes app\update.js for the
   # dashboard and pops a tray notice once per new version. Runs async so the tray never freezes.
   $myVer = if (Test-Path (Join-Path $here 'VERSION')) { (Get-Content (Join-Path $here 'VERSION') -Raw).Trim() } else { '0.0.0' }
   $script:updTask = $null; $script:updNext = (Get-Date).AddSeconds(30); $script:updShown = ''
@@ -195,7 +195,7 @@ public static class MTWin {
       $script:tick++
       if ($script:tick % 15 -eq 0) { Watch-Scans }
       if ($script:updTask -and $script:updTask.IsCompleted) { Finish-UpdateCheck }
-      elseif (-not $script:updTask -and (Get-Date) -gt $script:updNext) { $script:updNext = (Get-Date).AddHours(6); Start-UpdateCheck }
+      elseif (-not $script:updTask -and (Get-Date) -gt $script:updNext) { $script:updNext = (Get-Date).AddHours(1); Start-UpdateCheck }
     } catch { Write-MTError 'launcher' $_.Exception.Message }
   })
   $timer.Start()
