@@ -9,6 +9,11 @@ $cfg  = Get-Content (Join-Path $here 'config.json') -Raw | ConvertFrom-Json
 $wtf  = Join-Path $cfg.wowPath 'WTF\Account'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $MT_Home = $here; . (Join-Path $here 'common.ps1')
+
+# Write a file the dashboard reads on a timer: build it beside the target, then rename.
+# A rename is instant, so the dashboard never reads a half-written file (data.js is ~17 MB).
+function Save-AppFile([string]$path, [string]$text) { Save-MTText $path $text }   # shared helper, see common.ps1
+
 trap { Write-MTError 'launcher' $_.Exception.Message; Update-MTStatus; continue }
 
 function Find-Saved([string]$file) {
@@ -43,14 +48,19 @@ function Write-Data($midas, $atr) {
   $newest = @($midas, $atr) | Where-Object { $_ } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
   $stamp = if ($newest) { $newest.LastWriteTime.ToString('MMM d, h:mm tt') } else { '' }
   $js = 'window.MIDAS_RAW = {"midas":' + (JsStr $midasTxt) + ',"farm":' + (JsStr $farmTxt) + ',"auctionator":' + (JsStr $atrTxt) + ',"loadedAt":' + (JsStr $stamp) + '};'
-  [IO.File]::WriteAllText((Join-Path $app 'data.js'), $js, $utf8)
+  Save-AppFile (Join-Path $app 'data.js') $js
 }
 
 Update-MTStatus
 $midas = Find-Midas
 $atr = Find-Auctionator $midas
 if ($midas -or $atr) { Write-Data $midas $atr } else {
-  [IO.File]::WriteAllText((Join-Path $app 'data.js'), '', $utf8)
+  # No WoW scan files found right now (folder moved, drive offline, WoW mid-update).
+  # Never wipe a data.js that already holds good scans - the dashboard would come up empty.
+  $dp = Join-Path $app 'data.js'
+  if ((Test-Path $dp) -and ((Get-Item $dp).Length -gt 2)) {
+    Write-MTError 'launcher' 'No Midas or Auctionator scan file found - kept the market data already on disk.'
+  } else { Save-AppFile $dp '' }
 }
 
 # auto-tracking on but the last pull is over an hour old: refresh it in the background
@@ -169,7 +179,7 @@ public static class MTWin {
     $zip = ($r.assets | Where-Object { $_.name -like '*.zip' } | Select-Object -First 1).browser_download_url
     if (-not $zip) { $zip = $r.html_url }
     $info = [ordered]@{ latest = $latest; url = [string]$r.html_url; zip = [string]$zip; notes = [string]$r.body; published = [string]$r.published_at; checked = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
-    [IO.File]::WriteAllText((Join-Path $app 'update.js'), ('window.MIDAS_UPDATE = ' + ($info | ConvertTo-Json -Compress) + ';'), $utf8)
+    Save-AppFile (Join-Path $app 'update.js') ('window.MIDAS_UPDATE = ' + ($info | ConvertTo-Json -Compress) + ';')
     $newer = $false; try { $newer = [version]$latest -gt [version]$myVer } catch { }
     if ($newer -and $script:updShown -ne $latest) {
       $script:updShown = $latest

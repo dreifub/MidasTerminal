@@ -23,6 +23,20 @@ function Get-MTHint([string]$msg) {
   }
 }
 
+# Replace a file the dashboard may be reading at this very moment.
+# Build it beside the target, then swap it in with one atomic operation, so a reader
+# sees either the whole old file or the whole new one - never half of either, and never nothing.
+# If the swap fails the original is left untouched.
+function Save-MTText([string]$path, [string]$text) {
+  $enc = New-Object System.Text.UTF8Encoding($false)
+  $tmp = "$path.tmp"
+  [IO.File]::WriteAllText($tmp, $text, $enc)
+  if (Test-Path $path) {
+    try { [IO.File]::Replace($tmp, $path, $null) }      # Windows ReplaceFile: atomic, keeps the original on failure
+    catch { Move-Item -Force $tmp $path }                # other file systems
+  } else { Move-Item -Force $tmp $path }
+}
+
 function Write-MTError([string]$src, [string]$msg) {
   try {
     $line = [ordered]@{ ts = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); src = $src; msg = $msg; hint = (Get-MTHint $msg) } | ConvertTo-Json -Compress

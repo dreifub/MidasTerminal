@@ -186,11 +186,26 @@ function ensureHist(id) {
   if (histState.day !== today) { Object.keys(histState).forEach(k => delete histState[k]); histState.day = today; window.MT_HIST = {}; }   // files are rewritten at local midnight
   if (histState[b] === 'done') { const it = S.items[id]; if (it && it.histB !== b) refreshMetrics(MT.mergeHist(S, b)); return; }
   if (histState[b]) return;
+  loadHist(b, today);
+}
+// A history file can be read while the collector is rewriting it: the browser then reports a bare
+// "Script error." and the file registers nothing. Retry instead of giving up on that bucket for good.
+const histTries = {};
+function loadHist(b, today) {
   histState[b] = 'loading';
   const sc = document.createElement('script'); sc.src = 'hist/b' + String(b).padStart(2, '0') + '.js?d=' + today;
-  sc.onload = () => { histState[b] = 'done'; sc.remove(); const ids = MT.mergeHist(S, b); refreshMetrics(ids); if (window.MTWS) window.MTWS.histLoaded(ids);
+  const again = why => {
+    sc.remove(); const n = histTries[b] = (histTries[b] || 0) + 1;
+    if (n > 5) { histState[b] = 'none'; if (window.MT_logError) window.MT_logError('History file b' + String(b).padStart(2, '0') + ' could not be read after 6 tries (' + why + '). Charts for some items show less history until the page is reloaded.'); return; }
+    if (n === 1 && window.MT_logError) window.MT_logError('History file b' + String(b).padStart(2, '0') + ' was busy (' + why + ') - the collector is probably rewriting it. Retrying; no action needed.');
+    histState[b] = 'retry';   // truthy, so a re-render does not start a second load and burn the retries
+    setTimeout(() => { if (histState[b] === 'retry' && histState.day === today) loadHist(b, today); }, 2000 * n);
+  };
+  sc.onload = () => {
+    if (!(window.MT_HIST || {})[b]) return again('half-written');   // loaded but registered nothing
+    histState[b] = 'done'; histTries[b] = 0; sc.remove(); const ids = MT.mergeHist(S, b); refreshMetrics(ids); if (window.MTWS) window.MTWS.histLoaded(ids);
     if (view === 'page' && page.k === 'hp' && ids.map(Number).includes(+page.id)) renderAll(); else if (ids.map(Number).includes(+sel) && view === 'trade') renderQuote(); else if (view === 'charts' && ids.map(Number).some(i => slots.includes(i))) renderCharts(); };
-  sc.onerror = () => { histState[b] = 'none'; sc.remove(); };   // no history file yet
+  sc.onerror = () => again('not there');   // being replaced right now, or no history file yet
   document.head.appendChild(sc);
 }
 function renderQuote() {
@@ -1601,11 +1616,28 @@ function rebuild() {
   changed = {}; Object.values(metrics).forEach(m => { const p = prevCur[m.id]; if (p && p !== m.cur) changed[m.id] = m.cur > p ? 1 : -1; });
   applyFlash(); setTimeout(() => { changed = {}; }, 3000);
 }
+// Parse into a candidate first and only swap it in once it is whole: a refresh that fails
+// (half-written file, WoW folder gone) must never replace good data with bad or empty data.
 function loadRaw() {
-  const R = window.MIDAS_RAW; if (!R || (!R.midas && !R.auctionator)) return false;
-  if (R.midas) files.midas = MT.parseLua(R.midas).MidasDB;
-  if (R.farm) files.farm = MT.parseLua(R.farm).MidasFarmDB;
-  if (R.auctionator) { try { files.atr = MT.parseAuctionator(R.auctionator); } catch (e) { if (window.MT_logError) window.MT_logError('Reading Auctionator data: ' + e.message); } }
+  const R = window.MIDAS_RAW;
+  if (!R || (!R.midas && !R.auctionator)) {   // the tray app found no WoW scan files this time
+    if (R && (files.midas || files.atr) && window.MT_logError) window.MT_logError('The new data file held no scans. Keeping the data already loaded.');
+    return false;
+  }
+  const next = { midas: files.midas, farm: files.farm, atr: files.atr };
+  try {
+    if (R.midas) next.midas = MT.parseLua(R.midas).MidasDB;
+    if (R.farm) next.farm = MT.parseLua(R.farm).MidasFarmDB;
+  } catch (e) {
+    if (window.MT_logError) window.MT_logError('Could not read the new scan data (' + e.message + '). Keeping the data already loaded; it will try again on the next refresh.');
+    return false;
+  }
+  if (R.auctionator) { try { next.atr = MT.parseAuctionator(R.auctionator); } catch (e) { if (window.MT_logError) window.MT_logError('Reading Auctionator data: ' + e.message); } }
+  if (!next.midas && !next.atr) {
+    if (files.midas || files.atr) { if (window.MT_logError) window.MT_logError('The new data file held no scans. Keeping the data already loaded.'); return false; }
+    return false;
+  }
+  files.midas = next.midas; files.farm = next.farm; files.atr = next.atr;
   return true;
 }
 try {
@@ -1623,10 +1655,19 @@ if (location.protocol === 'file:') {
   const reload = (src, key, after) => {
     const prev = JSON.stringify((window[key] || {}).loadedAt || (window[key] || {}).updated || '');
     const s = document.createElement('script'); s.src = src + '?t=' + Date.now();
-    s.onload = () => { s.remove(); const now = JSON.stringify((window[key] || {}).loadedAt || (window[key] || {}).updated || ''); if (now !== prev) { try { after(); rebuild(); flash('New market data loaded'); } catch (e) { console.error(e); } } };
+    s.onload = () => {
+      s.remove(); const now = JSON.stringify((window[key] || {}).loadedAt || (window[key] || {}).updated || '');
+      if (now === prev) return;                      // same file, nothing to do
+      try { if (after() === false) return; } catch (e) { if (window.MT_logError) window.MT_logError('New data from ' + src + ' could not be read (' + e.message + '). Keeping what is already loaded.'); return; }
+      try { rebuild(); flash('New market data loaded'); } catch (e) { if (window.MT_logError) window.MT_logError('Redrawing after new data failed: ' + e.message); }
+    };
     s.onerror = () => s.remove(); document.body.appendChild(s);
   };
-  setInterval(() => { reload('data.js', 'MIDAS_RAW', loadRaw); reload('api_data.js', 'MIDAS_API', () => {}); }, 30000);
+  // a refresh only counts if the new auto-tracking file actually holds items
+  const apiOk = () => { const A = window.MIDAS_API; const n = o => o && Object.keys(o).length;
+    return !!(A && A.snapshotAt && (n(A.candles) || n(A.hourly)));   // keys the collector really writes
+  };
+  setInterval(() => { reload('data.js', 'MIDAS_RAW', loadRaw); reload('api_data.js', 'MIDAS_API', apiOk); }, 30000);
   const poll = (src, after) => { const s3 = document.createElement('script'); s3.src = src + '?t=' + Date.now(); s3.onload = () => { s3.remove(); after(); }; s3.onerror = () => s3.remove(); document.body.appendChild(s3); };
   poll('update.js', () => checkUpdate(false));
   setInterval(() => {
@@ -1642,7 +1683,7 @@ window.MTUI = { select, rebuild };
 window.MTX = {
   get S() { return S; }, get M() { return M; }, get metrics() { return metrics; }, get IX() { return IX; }, get sel() { return sel; }, get view() { return view; }, get full() { return full; },
   get alerts() { return alerts; }, get palerts() { return palerts; }, get wls() { return wls; }, get imports() { return imports; }, get tf() { return tf; }, get ctype() { return ctype; }, get ov() { return ov; }, get LINES() { return LINES; },
-  setSel(id) { if (metrics[id]) sel = +id; }, store, esc, money, mtx, pct, nameOf, tickOf, srcOf, findItem, runFn, runCommand, FN, ALIAS, fnCode, curFn, drawChartOn, ensureHist, bookOf, newsItems,
+  setSel(id) { if (metrics[id]) sel = +id; }, loadRaw, store, esc, money, mtx, pct, nameOf, tickOf, srcOf, findItem, runFn, runCommand, FN, ALIAS, fnCode, curFn, drawChartOn, ensureHist, bookOf, newsItems,
   allErrors, palertLabel, flash, renderAll, openMenu, hideMenu, openLine, numberLines, select, showHelp, rcOf, perDayOf,
 };
 window.MT_DEBUG = () => ({ S, metrics, wls, palerts, events, sel, checkAlerts, renderBottom, runCommand, view, page, full, LINES, newsItems, updInfo });   // for testing / troubleshooting from the dev console

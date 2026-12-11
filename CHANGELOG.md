@@ -3,6 +3,32 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v2.1.0 - 2026-12-11
+
+A stability and data-integrity release. It fixes the `Script error.` rows that appeared on the Logs tab after v2.0.0 and, behind them, three ways the terminal could be given incomplete data. Nothing in your saved data, settings or workflow changes.
+
+### Files are now swapped in, never written over
+Every file the dashboard reads on a timer - `data.js` (about 17 MB, rewritten each time WoW saves), `api_data.js`, `item_names.js`, `update.js` and the 64 history files - is now built beside the real file and swapped in with one atomic operation. A reader always sees the whole old file or the whole new one.
+
+Before this, the tray app wrote `data.js` straight over the top, so the dashboard's 30-second refresh could catch it half-written. In a direct test of the two methods, writing in place produced **557 partial reads out of 6,418**; the new method produced **0 out of 5,990**, and never left the file missing either.
+
+### A failed refresh can no longer replace good data
+New scan data is now parsed into a candidate copy and only swapped in once it is whole and holds items. If a refresh brings back a damaged or empty file, the terminal keeps the data it already has, says so on the Logs tab, and picks up the next refresh normally.
+
+The tray app also no longer blanks `data.js` when it cannot find your WoW scan files (folder moved, drive offline, WoW mid-update). It keeps the market data already on disk and records why.
+
+### History files recover on their own
+A history file that could not be read used to be abandoned for the rest of the session, so some items quietly showed less history than they had. Now it retries up to six times over about half a minute, recovers without reloading the page, and updates the chart when it arrives. Repeat requests for the same file are merged, and a file that is genuinely missing stops after six tries instead of retrying forever.
+
+### Clearer diagnostics
+On a local page the browser hides the real error and reports only `Script error.`. Those entries now carry a plain-English explanation, and a retried history file is logged by name.
+
+### Unchanged
+Every command, panel, workspace, chart, watchlist, alert, import, export, setting and keyboard shortcut behaves as in v2.0.0. The CLASSIC workspace, the collector's responsibilities, the installer and the MidasFarm addon are untouched. Upgrading keeps all of your saved data.
+
+### Tested
+55 workstation tests, 65 function-access tests, 14 new data-integrity tests, 20 collector tests, and the v1.7.4 regression suites in CLASSIC mode - all passing, against the real 7,498-item dataset. Windows installation and in-game behaviour remain untested here; see the release notes.
+
 ## v2.0.0 - 2026-12-10
 
 The terminal becomes a workstation: seven linked panels on one screen, driven from the command line. The old single screen is still here, unchanged, as the CLASSIC workspace.

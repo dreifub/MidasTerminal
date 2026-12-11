@@ -277,10 +277,7 @@ function Load-Json($name) {
   if (Test-Path $p) { try { return ,$ser.DeserializeObject([IO.File]::ReadAllText($p)) } catch { Log "Could not read $name, starting fresh" } }   # the comma stops PowerShell unwrapping a 1-item list
   return $null
 }
-function Save-Text($path, [string]$text) {
-  [IO.File]::WriteAllText("$path.tmp", $text, $utf8)
-  Move-Item -Force "$path.tmp" $path
-}
+function Save-Text($path, [string]$text) { Save-MTText $path $text }   # shared helper, see common.ps1
 function Save-Gz($path, [string]$text) {
   $fs = [IO.File]::Create("$path.tmp")
   try { $gz = New-Object IO.Compression.GZipStream($fs, [IO.Compression.CompressionMode]::Compress); $b = $utf8.GetBytes($text); $gz.Write($b, 0, $b.Length); $gz.Close() } finally { $fs.Close() }

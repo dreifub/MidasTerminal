@@ -242,8 +242,14 @@ main#trade.full{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,
 <script>
 /* dashboard error capture for the Logs tab (kept in this browser only) */
 (function () {
-  function save(msg) { try { var k = 'mt.jserr', a = JSON.parse(localStorage.getItem(k) || '[]'); a.push({ ts: Math.floor(Date.now() / 1000), src: 'dashboard', msg: String(msg).slice(0, 500), hint: '' }); localStorage.setItem(k, JSON.stringify(a.slice(-50))); } catch (e) {} }
-  window.addEventListener('error', function (e) { if (e && e.message) save(e.message + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : '')); });
+  function save(msg, hint) { try { var k = 'mt.jserr', a = JSON.parse(localStorage.getItem(k) || '[]'); a.push({ ts: Math.floor(Date.now() / 1000), src: 'dashboard', msg: String(msg).slice(0, 500), hint: hint || '' }); localStorage.setItem(k, JSON.stringify(a.slice(-50))); } catch (e) {} }
+  window.addEventListener('error', function (e) {
+    if (!e || !e.message) return;   // a missing file, not a script error: the loader handles those
+    var m = e.message + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : '');
+    /* On a file:// page the browser hides the real message and says only "Script error." It almost always
+       means a data file was read while the collector or the tray app was still writing it. */
+    save(m, /^Script error\.?$/.test(e.message) ? 'Usually a data file read while it was being rewritten. It retries by itself; nothing to fix unless the terminal stops updating.' : '');
+  });
   window.addEventListener('unhandledrejection', function (e) { save('Promise: ' + (e.reason && e.reason.message || e.reason)); });
   window.MT_logError = save;
 })();
