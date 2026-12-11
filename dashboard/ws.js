@@ -42,7 +42,7 @@ let WS = load(), saveT = 0;
 const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { saveT = 0; ls.set(KEY, WS); }, 500); };
 const flush = () => { if (saveT) { clearTimeout(saveT); saveT = 0; ls.set(KEY, WS); } };
 addEventListener('pagehide', flush); addEventListener('beforeunload', flush); document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
-const D = () => WS.list[WS.active];
+const D = () => WS.list[WS.active] || WS.list.TRADER || (WS.list.TRADER = traderDef());   // never undefined: CLASSIC has no entry of its own
 const P = n => D().panels[n - 1];
 const focused = () => P(D().focus || 2);
 let alog = ls.get('mt.wsalog', []);
@@ -86,14 +86,16 @@ function enter(name) {
   }
   maxN = 0; layout(true); renderBar(); renderAllPanels(); save();
 }
-function leave() {
-  if (!on) { WS.active = 'CLASSIC'; save(); return; }
+function leave(persist) {
+  if (persist === undefined) persist = true;
+  if (!on) { if (persist) { WS.active = 'CLASSIC'; save(); } return; }
   const ban = $('#banner'), nb = $('#newsbar');
   ban.before(document.getElementById('fhead'));
   ['idx', 'trade', 'markets', 'charts', 'page'].forEach(id => nb.before(document.getElementById(id)));
   root.remove(); stash.appendChild(stage); document.body.classList.remove('ws'); on = false;
   const h = D().panels.find(p => p.kind === 'FN'); if (h) { h.kind = h.prev; delete h.prev; }
-  WS.active = 'CLASSIC'; save(); renderBar(); X.renderAll();
+  if (persist) { WS.active = 'CLASSIC'; save(); }   // a crash-fallback does not save, so the next start tries again
+  renderBar(); X.renderAll();
 }
 
 // ------------------------------------------------------------------ layout
@@ -530,7 +532,12 @@ document.addEventListener('pointerdown', e => { if (!on) return; const w = e.tar
 document.addEventListener('click', e => {
   const pop = e.target.closest('#wspop'); if (!pop && !e.target.closest('[data-wsa^="cols"]')) hidePop();
   const a = e.target.closest('[data-wsa]'); const inWs = e.target.closest('#ws,#wsbar,#wspop');
-  if (a && inWs && a.dataset.wsa) { e.stopPropagation(); act(a.dataset.wsa, e, a); return; }
+  if (a && inWs && a.dataset.wsa) {
+    e.stopPropagation();
+    try { act(a.dataset.wsa, e, a); }
+    catch (err) { if (window.MT_logError) window.MT_logError('Workstation control "' + a.dataset.wsa + '" failed: ' + err.message); X.flash('That control hit an error - see the Logs tab'); }
+    return;
+  }
   if (!on || !inWs) return;
   const sec = e.target.closest('[data-wsec]'); if (sec) { e.stopPropagation(); X.runFn(sec.dataset.wsec); return; }
   const row = e.target.closest('.wp:not(.fn) [data-id]');
@@ -540,8 +547,9 @@ document.addEventListener('click', e => {
 }, true);
 document.addEventListener('dblclick', e => { if (!on) return; const row = e.target.closest('#ws .wp:not(.fn) [data-id]'); if (!row) return; const p = P(+row.closest('.wp').dataset.n); const t = (p.link && firstOf('DETAIL', p.link)) || firstOf('DETAIL'); if (t) { t.tab = 'DES'; pick(t, +row.dataset.id); renderPanel(t); } }, true);
 function act(s, e, el) {
-  const [k, a, b] = s.split(':'), p = P(+a);
-  if (k === 'ws') { if (a === 'CLASSIC') leave(); else enter(a); return; }
+  const [k, a, b] = s.split(':');
+  if (k === 'ws') { if (a === 'CLASSIC') leave(); else enter(a); return; }   // works from CLASSIC, where there is no panel to look up
+  const p = P(+a);
   if (k === 'ntab') { showTab(+a); setFocus(+a); return; }
   if (k === 'link') { const i = p.link ? LINKS.indexOf(p.link) : -1; p.link = i < LINKS.length - 1 ? LINKS[i + 1] : null; head(p, els[p.n].querySelector('.ws2').innerHTML); save(); X.flash(`Panel ${p.n} ${p.link ? 'linked to group ' + p.link : 'unlinked'}`); return; }
   if (k === 'max') { toggleMax(+a); return; }
@@ -626,7 +634,7 @@ build(); renderBar();
 try { if (WS.active !== 'CLASSIC') enter(); }
 catch (e) {   // never leave the user without a working screen
   if (window.MT_logError) window.MT_logError('Workstation failed to start: ' + e.message);
-  try { leave(); } catch (e2) { /* classic DOM was never moved */ }
-  X.flash('The workstation could not start, so the CLASSIC screen is shown. Details are on the Logs tab.');
+  try { leave(false); } catch (e2) { /* classic DOM was never moved */ }
+  X.flash('The workstation could not start this time, so the CLASSIC screen is shown. Press Alt+1 or click 1 TRADER to try again. Details are on the Logs tab.');
 }
 })();

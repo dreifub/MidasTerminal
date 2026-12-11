@@ -57,7 +57,8 @@ function Update-MTStatus {
     if (-not $st) { $st = 'null' }
     $js = 'window.MIDAS_STATUS = {"lastRun":' + $last + ',"state":' + $st + ',"errors":[' + ($errs -join ',') + ']};'
     $app = Join-Path $MT_Home 'app'
-    if (Test-Path $app) { [IO.File]::WriteAllText((Join-Path $app 'status.js'), $js, (New-Object System.Text.UTF8Encoding($false))) }
+    # status.js is re-read by the dashboard every 60 seconds, so it must be swapped in, never written over
+    if (Test-Path $app) { Save-MTText (Join-Path $app 'status.js') $js }
   } catch { }
 }
 

@@ -3,6 +3,21 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v2.1.1 - 2026-12-11
+
+Two fixes found by running v2.1.0 on a real install.
+
+### The workspace bar could not switch back to TRADER
+On the CLASSIC workspace there is no stored layout - CLASSIC is the absence of one - so the lookup for "the current layout" returned nothing. The click handler asked that lookup for its panels before it read which button had been pressed, so clicking **1 TRADER** threw and did nothing, and every click added a `Script error.` to the Logs tab. Anyone whose terminal was sitting on CLASSIC was stuck there.
+
+- The lookup now always returns a usable layout, so nothing downstream can be handed an empty one.
+- The workspace buttons are handled before any panel is looked up.
+- A control that fails now says so on screen and writes a real message to the log instead of a bare `Script error.`
+- A workstation that fails to start no longer *saves* the fallback to CLASSIC, so the next launch tries again instead of being stuck for good.
+
+### status.js was still written in place
+`Update-MTStatus` wrote `status.js` straight over the destination. The dashboard re-reads that file every 60 seconds, so it could catch it half-written - the remaining source of `Script error.` after v2.1.0. It now goes through the same atomic swap as every other file the dashboard reads. Measured under a continuous reader: 18,866 partial reads before, 0 after.
+
 ## v2.1.0 - 2026-12-11
 
 A stability and data-integrity release. It fixes the `Script error.` rows that appeared on the Logs tab after v2.0.0 and, behind them, three ways the terminal could be given incomplete data. Nothing in your saved data, settings or workflow changes.
