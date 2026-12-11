@@ -107,6 +107,7 @@ function renderAll() {
   renderIdx(); renderErrPill(); renderFkeys(); renderUpd(); renderNewsbar();
   if (view === 'markets') renderMarkets(); else if (view === 'charts') renderCharts(); else if (view === 'page') renderPage(); else if (full) renderBottom(); else { renderWL(); renderQuote(); renderBottom(); }
   numberLines();
+  if (window.MTWS) window.MTWS.afterRender();
 }
 
 function renderFeed() {
@@ -187,7 +188,7 @@ function ensureHist(id) {
   if (histState[b]) return;
   histState[b] = 'loading';
   const sc = document.createElement('script'); sc.src = 'hist/b' + String(b).padStart(2, '0') + '.js?d=' + today;
-  sc.onload = () => { histState[b] = 'done'; sc.remove(); const ids = MT.mergeHist(S, b); refreshMetrics(ids);
+  sc.onload = () => { histState[b] = 'done'; sc.remove(); const ids = MT.mergeHist(S, b); refreshMetrics(ids); if (window.MTWS) window.MTWS.histLoaded(ids);
     if (view === 'page' && page.k === 'hp' && ids.map(Number).includes(+page.id)) renderAll(); else if (ids.map(Number).includes(+sel) && view === 'trade') renderQuote(); else if (view === 'charts' && ids.map(Number).some(i => slots.includes(i))) renderCharts(); };
   sc.onerror = () => { histState[b] = 'none'; sc.remove(); };   // no history file yet
   document.head.appendChild(sc);
@@ -749,7 +750,7 @@ const fullTab = (t, cm) => { pushHist(); bottomTab = t; if (cm) { craftMode = cm
 const bt = t => fullTab(t);
 const openItem = (id, how) => {   // DES / GP / GIP / BOOK / TKT for an item
   if (!metrics[id]) { flash('No price data for ' + nameOf(id)); return; }
-  pushHist(); sel = +id; view = 'trade'; full = false; store.set('view', 'trade');
+  pushHist(); sel = +id; view = 'trade'; full = false; store.set('view', 'trade'); if (window.MTWS) window.MTWS.classicSel(+id);
   itemFn = how || 'DES'; if (how === 'BOOK') rtab = 'l2'; else if (how === 'TKT') rtab = 'tkt'; else rtab = 'sum';
   if (how === 'GIP') tf = '1D'; else if (how === 'GP' && (tf === '1D' || tf === '3D')) tf = '1M';
   store.set('rtab', rtab); store.set('tf', tf); renderAll();
@@ -833,6 +834,7 @@ function eventCmd(t) {   // EVENT Phase 3 | EVENT 2026-12-01 Phase 3 | EVENT 12/
 }
 const fnCode = w => { w = (w || '').toUpperCase(); return FN[w] ? w : ALIAS[w] || null; };
 function runFn(code, id) {
+  if (window.MTWS && window.MTWS.on() && window.MTWS.fn(code, id) === true) return true;
   if (MT.SECTORS.some(s => s[0] === code)) { pg('sect', null, code); return true; }
   const f = FN[code]; if (!f) return false;
   // like Bloomberg's loaded security: on an item screen, N / TS / G / ALRT apply to that item too
@@ -841,6 +843,7 @@ function runFn(code, id) {
 }
 function runCommand(txt) {
   const t = txt.trim(), U = t.toUpperCase(); if (!t) return false;
+  if (window.MTWS && window.MTWS.on() && window.MTWS.route(t) === true) return true;
   if (/^\d{1,3}$/.test(t)) { openLine(+t); return true; }
   if (MT.SECTORS.some(s => s[0] === U)) return runFn(U);
   const c = fnCode(U); if (c) return runFn(c);
@@ -1299,6 +1302,7 @@ function openMenu(id, x, y) {
   const r = m.getBoundingClientRect(); m.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 6)) + 'px'; m.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 6)) + 'px';
 }
 function menuAct(k, id) {
+  if (window.MTWS && window.MTWS.on() && window.MTWS.menu(k, id) === true) return;
   const have = !!metrics[id];
   if (k === 'open') { if (!have) { flash('No price data for ' + nameOf(id)); return; } sel = id; if (view !== 'trade') go('trade'); else select(id); }
   else if (k === 'chart') { if (!have) { flash('No price data for ' + nameOf(id)); return; } slots[activeSlot] = id; store.set('slots', slots); sel = id; go('charts'); }
@@ -1350,6 +1354,7 @@ function checkAlerts() {
   ].join(' &nbsp;&middot;&nbsp; ');
   const keys = [...hits.map(a => 'p' + a.id + a.op + a.price), ...ph.map(x => 'x' + x.i + ':' + x.hits[0].id)];
   const fresh = keys.filter(k => !fired[k]); keys.forEach(k => fired[k] = 1);
+  if (window.MTWS && fresh.length) window.MTWS.alertHits(fresh, [...hits.map(a => ({ k: 'p' + a.id + a.op + a.price, id: a.id, txt: tickOf(a.id) + ' ' + a.op + ' ' + mtx(a.price) + ' (now ' + mtx(metrics[a.id].cur) + ')' })), ...ph.map(x => ({ k: 'x' + x.i + ':' + x.hits[0].id, id: x.hits[0].id, txt: PKIND[x.a.kind] + ': ' + tickOf(x.hits[0].id) + ' +' + mtx(x.hits[0].profit) }))]);
   if (fresh.length) beep();
   if (fresh.length && 'Notification' in window) {
     try {
@@ -1388,7 +1393,7 @@ function findItem(q) {
 }
 
 // ---------------------------------------------------------------- events
-function select(id) { id = +id; if (!metrics[id]) return; $('#qres').style.display = 'none';
+function select(id) { id = +id; if (!metrics[id]) return; $('#qres').style.display = 'none'; if (window.MTWS) window.MTWS.classicSel(id);
   if (view === 'charts') { sel = id; slots[activeSlot] = id; store.set('slots', slots); renderCharts(); return; }
   if (view !== 'trade' || full) { openItem(id, 'DES'); return; }
   sel = id; renderWL(); renderQuote(); renderFhead(); if (['alert'].includes(bottomTab)) renderBottom(); }
@@ -1633,5 +1638,12 @@ if (location.protocol === 'file:') {
 }
 setTimeout(() => checkUpdate(false), 1500); setInterval(() => checkUpdate(false), 3600 * 1000);
 window.MTUI = { select, rebuild };
+// read-only view of the terminal's state for the workstation (ws.js); the classic screen does not depend on it
+window.MTX = {
+  get S() { return S; }, get M() { return M; }, get metrics() { return metrics; }, get IX() { return IX; }, get sel() { return sel; }, get view() { return view; }, get full() { return full; },
+  get alerts() { return alerts; }, get palerts() { return palerts; }, get wls() { return wls; }, get imports() { return imports; }, get tf() { return tf; }, get ctype() { return ctype; }, get ov() { return ov; }, get LINES() { return LINES; },
+  setSel(id) { if (metrics[id]) sel = +id; }, store, esc, money, mtx, pct, nameOf, tickOf, srcOf, findItem, runFn, runCommand, FN, ALIAS, fnCode, curFn, drawChartOn, ensureHist, bookOf, newsItems,
+  allErrors, palertLabel, flash, renderAll, openMenu, hideMenu, openLine, numberLines, select, showHelp, rcOf, perDayOf,
+};
 window.MT_DEBUG = () => ({ S, metrics, wls, palerts, events, sel, checkAlerts, renderBottom, runCommand, view, page, full, LINES, newsItems, updInfo });   // for testing / troubleshooting from the dev console
 })();
