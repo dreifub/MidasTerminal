@@ -3,6 +3,31 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v2.0.0 - 2026-12-10
+
+The terminal becomes a workstation: seven linked panels on one screen, driven from the command line. The old single screen is still here, unchanged, as the CLASSIC workspace.
+
+### New - TRADER workstation (opens by default)
+- **Seven numbered panels:** Market (sector indices, breadth), Market grid, Item detail, Watchlist, Alerts, Activity, and Time & sales. The focused panel has a gold outline; Ctrl+1-7 or Tab moves between them.
+- **Market grid with every priced item** (about 7,500 on Forever US PvP Horde). Only the rows on screen are drawn, so it scrolls smoothly. Sort by any column (Shift+click adds a second sort), filter by name, sector, signal, minimum price or UNIV, choose and resize columns, and Export every matching row to CSV. Arrow keys, Page Up/Down, Home/End and line numbers work as before.
+- **Linked panels.** Panels in the same link group (A, B or C) follow each other's selected item; an unlinked panel never changes on its own. Click the letter in a panel's header, or type `LINK 3 B` / `LINK 3 OFF`.
+- **Every existing function works in a panel.** Type FLIP, BRIEF, PORT, SCRN, RUNE HP and so on: it opens in the focused panel, exactly as before, and the ✕ in its header goes back. `RUNE`, `RUNE GP`, `RUNE GIP` and `RUNE BOOK` load the linked detail panel.
+- **Maximize and resize.** Ctrl+Enter (or `PNL MAX 3`) fills the workspace with the focused panel, the same as the old full screen; Esc restores it. Drag the dividers, or use Ctrl+Shift+arrows.
+- **Workspaces.** `WS SAVE name`, `WS name`, `WS DEL name`, `WS RESET`. Alt+1-9 switches. Layout, links, columns and filters are kept between sessions.
+- **Honest data labels.** The API badge says LIVE only when the Blizzard snapshot is under 70 minutes old and the collector ran in the last 20 minutes; otherwise RECENT, CACHED or STALE. In-game scans are never shown as live. Activity tags every row: COLL (collector), GEN (headline generated from prices), IMPT (import), ERR, ALERT. Time & sales is marked ESTIMATED.
+- **New commands:** `SEARCH text`, `COLS`, `WATCHLIST`, `ACTIVITY`, `MARKET`, `HISTORY item`, `PNL`, `LINK`, `WS`. Up/Down in the command line recalls earlier commands. F1 lists the workstation keys at the top of the help.
+
+### Unchanged
+- **CLASSIC workspace:** `WS CLASSIC` or Alt+0 brings back the v1.7.4 screen exactly as it was; `WS TRADER` or Alt+1 returns.
+- Your watchlists, alerts, theme, chart settings, imports and all saved settings are untouched. The workstation keeps its own settings (mt.ws, mt.cmdh, mt.wsalog).
+- The collector, tray app, installer, MidasFarm addon and data files are unchanged. THEME still switches amber / dark.
+
+### Known limits
+- Only one classic function can be on screen at a time; running another moves it to the panel you are in.
+- Classic screens are cramped in the small bottom panels: maximize them with Ctrl+Enter.
+- The detail panel's chart has no crosshair, compare or RSI/MACD; the full classic chart (DES) still has them.
+- Below 1400 px wide, panels 1 and 4-7 share the bottom row as tabs.
+
 ## v1.7.4 - 2026-12-10
 
 Repairs approved from the December 10 audit. Nothing else changed.

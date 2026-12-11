@@ -1,1 +1,1 @@
-window.MT_VERSION = '1.7.4';
+window.MT_VERSION = '2.0.0';
