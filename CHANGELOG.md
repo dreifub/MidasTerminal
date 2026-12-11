@@ -3,6 +3,32 @@
 All notable changes to Midas Terminal and the MidasFarm addon. Newest first.
 Each release on GitHub uses its section from this file as its release notes.
 
+## v1.7.4 - 2026-12-10
+
+Repairs approved from the December 10 audit. Nothing else changed.
+
+### Fixed - terminal
+- **Lag when switching screens (H1).** Numbering the lines re-laid out the whole page once per row. On real market data the screener took about 16-18 seconds to open and Flip about 1.6 seconds; both now open in under 0.4 seconds.
+- **Double scrollbars (H2).** The daily brief and Top news fit the window and only their panels scroll. Farm, Calendar, Updates and the other list pages scroll as one page. Long item names now end in "..." instead of making a panel scroll sideways. On a 1280x720 screen the brief's indicators fit one row, so its panels keep a usable height.
+- **Sparklines (M2)** are measured first and then drawn in one pass. They look the same.
+
+### Fixed - history protection
+- **An unreadable history file is never erased (C2).** Before, if one of the 64 history files (hist/bNN.js) couldn't be read, the collector started it over empty and wrote it back. That permanently deleted up to 400 days of daily and 3 years of weekly prices for its items. Now:
+  - the file is left untouched and backed up once as `bNN.bad-<date>.js`
+  - that file is skipped for the day; the days waiting to move into it stay in the recent data, and its hourly rows are saved to `bNN.held-<date>.json`
+  - the error shows on the Logs tab with what it means; all other history files are updated as normal
+  - once the file can be read again, it catches up by itself
+
+### Fixed - MidasFarm addon (1.2.2)
+- **Bad price days (H4).** Days with a price of 0, a missing price or an invalid number no longer go into the trend maths. Before, a missing price caused a Lua error and a 0 price could break the sort.
+- **One list build at a time (M3).** Clicking Refresh in All items mode, or a scan finishing while the list builds, now cancels the older build. An older build can no longer overwrite newer results. The login report is unaffected.
+- **Live prices use the exact character (M5).** A character named "Ele" no longer picks up "Electamage"'s live prices.
+- **"Showing 60 of N" (M6).** The /farm window shows 60 rows; its status line now says so when there are more.
+
+### Not changed in this release
+- C1 (WoW Forever function names in the addon) is still unverified and untouched until the in-game check is done.
+- Weekday patterns (M1), repeated alerts (M4), the news ticker (H3, already fixed in v1.7.1), L1-L5 and O1-O2 are unchanged.
+
 ## v1.7.3 - 2026-12-10
 
 ### Changed
