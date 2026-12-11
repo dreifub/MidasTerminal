@@ -475,7 +475,7 @@ if (-not $partial -and ($state.lastRoll -lt $day -or $forceRoll)) {
   $hCut = $now - $hKeep * 86400
   for ($b = 0; $b -lt $NB; $b++) {
     $path = Join-Path $histDir ('b{0:D2}.js' -f $b)
-    $D = @{}; $W = @{}; $H = @{}
+    $D = @{}; $W = @{}; $H = @{}; $bad = $null
     if (Test-Path $path) {
       try {
         $txt = [IO.File]::ReadAllText($path); $txt = $txt.Substring($txt.IndexOf('=', $txt.IndexOf('MT_HIST[')) + 1).TrimEnd().TrimEnd(';')
@@ -483,7 +483,35 @@ if (-not $partial -and ($state.lastRoll -lt $day -or $forceRoll)) {
         foreach ($it in $o['d'].GetEnumerator()) { $m = @{}; foreach ($kv in $it.Value.GetEnumerator()) { $m[[string]$kv.Key] = (To-Candle $kv.Value) }; $D[[string]$it.Key] = $m }
         foreach ($it in $o['w'].GetEnumerator()) { $m = @{}; foreach ($kv in $it.Value.GetEnumerator()) { $m[[string]$kv.Key] = (To-Candle $kv.Value) }; $W[[string]$it.Key] = $m }
         foreach ($it in $o['h'].GetEnumerator()) { $l = New-Object System.Collections.ArrayList; foreach ($r in $it.Value) { if ([long]$r[0] -ge $hCut) { $x = New-Object 'long[]' 5; for ($j = 0; $j -lt 5; $j++) { $x[$j] = [long]$r[$j] }; [void]$l.Add($x) } }; if ($l.Count) { $H[[string]$it.Key] = $l } }
-      } catch { Log ("History file b{0:D2} was unreadable and was rebuilt: {1}" -f $b, $_.Exception.Message); $D = @{}; $W = @{}; $H = @{} }
+      } catch { $bad = $_.Exception.Message }
+    }
+    if ($null -ne $bad) {
+      # A history file we can't read is NEVER rewritten: that would erase its items' long-term history for good.
+      # Keep the original, back it up once (bNN.bad-<date>.js), skip this bucket today, and keep the days that
+      # were due to move into it: daily candles stay in candles.json for the next rollover, the hourly rows go
+      # to bNN.held-<date>.json so they can be recovered.
+      $bk = $null
+      try {
+        $len = (Get-Item $path).Length
+        $same = @(Get-ChildItem $histDir -File -Filter ('b{0:D2}.bad-*.js' -f $b) -ErrorAction SilentlyContinue | Where-Object { $_.Length -eq $len })
+        if ($same.Count) { $bk = $same[0].Name }
+        else { $bk = 'b{0:D2}.bad-{1}.js' -f $b, (Get-Date -Format 'yyyy-MM-dd-HHmm'); Copy-Item -LiteralPath $path -Destination (Join-Path $histDir $bk) -ErrorAction Stop }
+      } catch { $bk = $null; Log ("Could not back up history file b{0:D2}: {1}" -f $b, $_.Exception.Message) }
+      $kept = 0
+      if ($moveC.ContainsKey($b)) {
+        foreach ($r in $moveC[$b]) { $k = $r[0]; if (-not $candles.ContainsKey($k)) { $candles[$k] = New-Object 'System.Collections.Generic.Dictionary[string,object]' }; if (-not $candles[$k].ContainsKey($r[1])) { $candles[$k][$r[1]] = $r[2]; $kept++ } }
+      }
+      $held = $null
+      if ($moveH.ContainsKey($b)) {
+        try {
+          $hb = New-Object System.Text.StringBuilder; [void]$hb.Append('['); $f1 = $true
+          foreach ($r in $moveH[$b]) { $v = $r[2]; if (-not $f1) { [void]$hb.Append(',') }; $f1 = $false; [void]$hb.Append('[').Append([string]$r[0]).Append(',').Append([string][long]$r[1]).Append(',').Append([string][long]$v[0]).Append(',').Append([string][long]$v[1]).Append(',').Append([string][long]$v[3]).Append(',').Append([string][long]$v[4]).Append(']') }
+          [void]$hb.Append(']'); $held = 'b{0:D2}.held-{1}.json' -f $b, (Get-Date -Format 'yyyy-MM-dd-HHmm'); Save-Text (Join-Path $histDir $held) $hb.ToString()
+        } catch { $held = $null; Log ("Could not keep hourly rows for history file b{0:D2}: {1}" -f $b, $_.Exception.Message) }
+      }
+      $msg = "History file b{0:D2}.js could not be read and was left untouched (skipped today){1}{2}. Reason: {3}" -f $b, $(if ($bk) { "; a copy is in hist\$bk" } else { '' }), $(if ($held) { "; today's hourly rows for it are in hist\$held" } else { '' }), $bad
+      Log $msg; Write-MTError 'collector' $msg
+      continue
     }
     if ($moveC.ContainsKey($b)) {
       foreach ($r in $moveC[$b]) {

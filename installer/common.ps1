@@ -8,6 +8,7 @@ $MT_LastRun = Join-Path $MT_Home 'lastrun.json'
 
 function Get-MTHint([string]$msg) {
   switch -Regex ($msg) {
+    'History file b\d\d' { return 'Nothing was deleted: the original file is untouched and a copy was saved next to it. Its items skip the daily history update until the file can be read. Use Report to developer so it can be checked.' }
     '\(401\)|Unauthorized' { return 'Client ID or Secret is wrong, or the client changed in the last 10 minutes. Copy both again from develop.battle.net and run "Midas Terminal - API setup".' }
     '\(403\)|Forbidden' { return 'Blizzard refused the request. Check your client still exists on develop.battle.net.' }
     '\(404\)|Not Found' { return 'API route or auction house not found. Check "houses" and "ruleset" in config.json (see docs/API-SETUP.md).' }
